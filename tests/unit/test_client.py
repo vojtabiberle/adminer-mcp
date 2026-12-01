@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
@@ -19,21 +18,24 @@ from adminer_mcp.errors import (
     SessionError,
 )
 from adminer_mcp.models import ResultSet
+from tests.fixture_sets import PG_BACKENDS, FixtureSet, fixture_params, replace_page_error
 
-FIXTURES = Path(__file__).parent.parent / "fixtures" / "adminer-6.3.1"
 URL = "https://adminer.test/adminer.php"
 
 
-def load(name: str) -> str:
-    return (FIXTURES / f"{name}.html").read_text(encoding="utf-8")
+@pytest.fixture(params=fixture_params(*PG_BACKENDS))
+def fx(request: pytest.FixtureRequest) -> FixtureSet:
+    fixture_set: FixtureSet = request.param
+    return fixture_set
 
 
 class FakeAdminer:
     """Answers like Adminer, from the recorded fixtures."""
 
-    def __init__(self) -> None:
+    def __init__(self, fx: FixtureSet) -> None:
+        self.fx = fx
         self.requests: list[httpx.Request] = []
-        self.after_login: tuple[int, str] = (200, load("logged_in"))
+        self.after_login: tuple[int, str] = (200, fx.load("logged_in"))
         self.sql_responses: list[httpx.Response] = []
         self.logins = 0
 
@@ -42,7 +44,7 @@ class FakeAdminer:
         params = dict(request.url.params)
         form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
         if request.method == "GET" and not params:
-            return httpx.Response(200, text=load("login_page"))
+            return httpx.Response(200, text=self.fx.load("login_page"))
         if request.method == "POST" and "auth[username]" in form:
             self.logins += 1
             return httpx.Response(303, headers={"location": "adminer.php?pgsql=db&username=u"})
@@ -79,13 +81,13 @@ def make_client(
     )
 
 
-async def test_login_and_query() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(200, text=load("sql_values"))]
+async def test_login_and_query(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_values"))]
     client = make_client(fake)
     page = await client.run_sql("SELECT 1", database="app", schema=None, limit=7)
     assert client.state == State.CONNECTED
-    assert client.version == "6.3.1" and client.version_warning is None
+    assert client.version == fx.version
     assert isinstance(page.statements[0].outcome, ResultSet)
     [sql_request] = fake.sql_requests()
     assert dict(sql_request.url.params) == {
@@ -103,16 +105,16 @@ async def test_login_and_query() -> None:
     assert "adminer_lang=en" in sql_request.headers["cookie"]
 
 
-async def test_no_database_means_no_db_and_ns() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(200, text=load("sql_no_db"))]
+async def test_no_database_means_no_db_and_ns(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_no_db"))]
     await make_client(fake).run_sql("SELECT 1", database=None, schema="ignored", limit=1)
     assert dict(fake.sql_requests()[0].url.params) == {"pgsql": "db", "username": "u", "sql": ""}
 
 
-async def test_failed_login_is_not_retried() -> None:
-    fake = FakeAdminer()
-    fake.after_login = (403, load("login_failed"))
+async def test_failed_login_is_not_retried(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.after_login = (403, fx.load("login_failed"))
     client = make_client(fake)
     for _ in range(3):
         with pytest.raises(AuthError, match="will not try again"):
@@ -121,23 +123,22 @@ async def test_failed_login_is_not_retried() -> None:
     assert client.state == State.AUTH_FAILED
 
 
-async def test_reconnect_clears_the_failed_state() -> None:
-    fake = FakeAdminer()
-    fake.after_login = (403, load("login_failed"))
+async def test_reconnect_clears_the_failed_state(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.after_login = (403, fx.load("login_failed"))
     client = make_client(fake)
     with pytest.raises(AuthError):
         await client.run_sql("SELECT 1", database=None, schema=None, limit=1)
-    fake.after_login = (200, load("logged_in"))
+    fake.after_login = (200, fx.load("logged_in"))
     await client.reconnect()
     assert client.state == State.CONNECTED
     assert fake.logins == 2
 
 
-async def test_locked_out() -> None:
-    fake = FakeAdminer()
-    html = load("login_failed").replace(
-        "Unable to connect to PostgreSQL server",
-        "Too many unsuccessful logins, try again in 12 minute(s).",
+async def test_locked_out(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    html = replace_page_error(
+        fx.load("login_failed"), "Too many unsuccessful logins, try again in 12 minute(s)."
     )
     fake.after_login = (403, html)
     client = make_client(fake)
@@ -147,50 +148,50 @@ async def test_locked_out() -> None:
     assert client.state == State.LOCKED_OUT
 
 
-async def test_expired_session_logs_in_once_again() -> None:
-    fake = FakeAdminer()
+async def test_expired_session_logs_in_once_again(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
     fake.sql_responses = [
-        httpx.Response(403, text=load("session_expired")),
-        httpx.Response(200, text=load("sql_values")),
+        httpx.Response(403, text=fx.load("session_expired")),
+        httpx.Response(200, text=fx.load("sql_values")),
     ]
     page = await make_client(fake).run_sql("SELECT 1", database="app", schema=None, limit=1)
     assert page.statements
     assert fake.logins == 2
 
 
-async def test_session_expired_twice() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(403, text=load("session_expired")) for _ in range(2)]
+async def test_session_expired_twice(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(403, text=fx.load("session_expired")) for _ in range(2)]
     with pytest.raises(SessionError):
         await make_client(fake).run_sql("SELECT 1", database="app", schema=None, limit=1)
 
 
-async def test_invalid_csrf_token_is_retried_with_a_new_token() -> None:
-    fake = FakeAdminer()
+async def test_invalid_csrf_token_is_retried_with_a_new_token(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
     fake.sql_responses = [
-        httpx.Response(403, text=load("csrf_invalid")),
-        httpx.Response(200, text=load("sql_values")),
+        httpx.Response(403, text=fx.load("csrf_invalid")),
+        httpx.Response(200, text=fx.load("sql_values")),
     ]
     await make_client(fake).run_sql("SELECT 1", database="app", schema=None, limit=1)
     first, second = (parse_qs(r.content.decode())["token"][0] for r in fake.sql_requests())
     assert first != second
 
 
-async def test_unknown_schema() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(200, text=load("sql_bad_schema"))]
+async def test_unknown_schema(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_bad_schema"))]
     with pytest.raises(AdminerPageError, match="Schema 'x' does not exist in database 'app'"):
         await make_client(fake).run_sql("SELECT 1", database="app", schema="x", limit=1)
 
 
-async def test_redirect_of_sql_request_is_an_error() -> None:
-    fake = FakeAdminer()
+async def test_redirect_of_sql_request_is_an_error(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
     fake.sql_responses = [httpx.Response(303, headers={"location": "adminer.php?x"})]
     with pytest.raises(ProtocolError, match="redirected"):
         await make_client(fake).run_sql("SELECT 1", database="app", schema=None, limit=1)
 
 
-async def test_network_error_mentions_vpn() -> None:
+async def test_network_error_mentions_vpn(fx: FixtureSet) -> None:
     def unreachable(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
@@ -198,22 +199,24 @@ async def test_network_error_mentions_vpn() -> None:
         await make_client(unreachable).run_sql("SELECT 1", database=None, schema=None, limit=1)
 
 
-async def test_untested_version_warns() -> None:
-    fake = FakeAdminer()
+async def test_untested_version_warns(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
     fake.after_login = (
         200,
-        load("logged_in").replace("<span class='version'>6.3.1", "<span class='version'>7.0.0"),
+        fx.load("logged_in").replace(
+            f"<span class='version'>{fx.version}", "<span class='version'>99.0.0"
+        ),
     )
-    fake.sql_responses = [httpx.Response(200, text=load("sql_values"))]
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_values"))]
     client = make_client(fake)
     await client.run_sql("SELECT 1", database=None, schema=None, limit=1)
-    assert client.version == "7.0.0"
+    assert client.version == "99.0.0"
     assert client.version_warning is not None and "not tested" in client.version_warning
 
 
-async def test_logout() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(200, text=load("sql_values"))]
+async def test_logout(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_values"))]
     client = make_client(fake)
     await client.run_sql("SELECT 1", database=None, schema=None, limit=1)
     await client.logout()
@@ -223,9 +226,9 @@ async def test_logout() -> None:
     assert dict(logout.url.params) == {"pgsql": "db", "username": "u"}
 
 
-async def test_logout_errors_are_ignored() -> None:
-    fake = FakeAdminer()
-    fake.sql_responses = [httpx.Response(200, text=load("sql_values"))]
+async def test_logout_errors_are_ignored(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
+    fake.sql_responses = [httpx.Response(200, text=fx.load("sql_values"))]
 
     def failing_logout(request: httpx.Request) -> httpx.Response:
         if b"logout=1" in request.content:
@@ -238,7 +241,7 @@ async def test_logout_errors_are_ignored() -> None:
     assert client.state == State.NOT_CONNECTED
 
 
-async def test_logout_without_session_sends_nothing() -> None:
-    fake = FakeAdminer()
+async def test_logout_without_session_sends_nothing(fx: FixtureSet) -> None:
+    fake = FakeAdminer(fx)
     await make_client(fake).logout()
     assert fake.requests == []

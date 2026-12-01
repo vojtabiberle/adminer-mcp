@@ -1,24 +1,46 @@
-# Test environment: Adminer 6.3.1 + PostgreSQL 17.
-# Start: docker compose -f docker/compose.yml up -d --build --wait
-# Adminer: http://127.0.0.1:8088/adminer.php (server "postgres")
+# Test environment (docs/development.md, RFC-0003).
+# Start everything: docker compose -f docker/compose.yml up -d --build --wait
+# Start one pair:   MYSQL_IMAGE=mysql:8.0 docker compose -f docker/compose.yml up -d --build --wait adminer mysql
+# Adminer: http://127.0.0.1:8088/adminer.php (native extensions), :8089 (PDO only).
+# Servers: "postgres", "mysql", "mariadb".
 name: adminer-mcp-test
+
+x-adminer: &adminer
+  build: &adminer-build
+    context: ./adminer
+    args:
+      ADMINER_VERSION: ${ADMINER_VERSION:-6.3.1}
+      ADMINER_SHA256: ${ADMINER_SHA256:-a9aed04e4e68c4e46283804a69ee70cad4fbf23203b46470b760868b2fd9bd76}
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/adminer.php"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+x-mysql-command: &mysql-command
+  - --character-set-server=utf8mb4
+  - --collation-server=utf8mb4_unicode_ci
+  - --log-bin-trust-function-creators=1
 
 services:
   adminer:
-    build: ./adminer
+    <<: *adminer
+    build:
+      <<: *adminer-build
+      target: native
     ports:
-      - "127.0.0.1:8088:80"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/adminer.php"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      - "127.0.0.1:${ADMINER_PORT:-8088}:80"
+
+  adminer-pdo:
+    <<: *adminer
+    build:
+      <<: *adminer-build
+      target: pdo
+    ports:
+      - "127.0.0.1:${ADMINER_PDO_PORT:-8089}:80"
 
   postgres:
-    image: postgres:17
+    image: ${POSTGRES_IMAGE:-postgres:17}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres-test-pw
@@ -30,3 +52,33 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.4}
+    command: *mysql-command
+    environment:
+      MYSQL_ROOT_PASSWORD: root-test-pw
+      MYSQL_DATABASE: app
+    volumes:
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # The entrypoint runs the seed on a temporary server without TCP; the marker table is
+      # created last, so a healthy service always has the full seed.
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -uroot -proot-test-pw -e 'SELECT 1 FROM seed_status.done'"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  mariadb:
+    image: ${MARIADB_IMAGE:-mariadb:11.8}
+    command: *mysql-command
+    environment:
+      MARIADB_ROOT_PASSWORD: root-test-pw
+      MARIADB_DATABASE: app
+    volumes:
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -uroot -proot-test-pw -e 'SELECT 1 FROM seed_status.done'"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
