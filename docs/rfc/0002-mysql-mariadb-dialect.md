@@ -237,3 +237,12 @@ Differences from the proposal, found during implementation (2026-12-01):
 - `REPLACE` is not parsed by sqlglot (`mysql`); the classifier parses it as `INSERT` with the same syntax.
 - The engine check uses `WHERE (schema, table) OR …` on `information_schema.tables` instead of a join with a derived table of literals, to avoid collation conflicts.
 - `atomic` and `dry_run` start with `START TRANSACTION;` on MySQL (`BEGIN` works too, but `START TRANSACTION` cannot be read as a compound-statement `BEGIN`).
+- **Review findings** (an independent review of the implementation, all fixed with regression tests):
+  - F7 was incomplete: MySQL reads `--` followed by a tab, CR, VT or FF as a comment, Adminer only `-- ` with a space. Such SQL is now rejected.
+  - `SET NAMES gbk` (also `big5`, `sjis`, `cp932`, `gb18030`, and `character_set_*`) lets a backslash become the second byte of a character, so a string ends where the classifier does not expect it, and the server runs the rest through `multi_query`. Only `utf8`, `utf8mb3`, `utf8mb4`, `latin1`, `ascii` and `binary` stay `session`.
+  - `ANSI_QUOTES` in `sql_mode` changes the splitting like `NO_BACKSLASH_ESCAPES`; both are checked.
+  - `SHOW … WHERE` can call functions; they are checked now.
+  - The inferred rollback (ADR-0017) uses the MySQL list of implicit-commit statements instead of the `ddl`/`unknown` categories (`CALL`, `DO` and `SET` do not commit), and models `SET autocommit = 0` (every statement after a commit opens a new transaction). The warning before the run uses the same model.
+  - A failed `atomic` or `dry_run` on MySQL warns that a change of a non-transactional table through a trigger or function cannot be detected, because Adminer's own rollback prints no warnings.
+  - A non-`CALL` statement with several results gets a warning: it means that the server ran SQL that the classifier did not see.
+  - `WHERE -1` and `WHERE '1'` count as always true.

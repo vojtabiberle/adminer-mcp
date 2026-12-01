@@ -138,6 +138,17 @@ class TestExecute:
         value = await service.query("SELECT value FROM audited WHERE id = 1", *[None] * 4)
         assert only(value)["rows"] == [["0"]]
 
+    async def test_failed_dry_run_warns_that_the_rollback_is_not_verified(
+        self, service: AdminerService
+    ) -> None:
+        # After an error, Adminer rolls back itself and prints no warning 1196 (ADR-0016).
+        result = await run(
+            service, "UPDATE orders SET status = 'x' WHERE id = 1; SELECT * FROM nope", "writer",
+            dry_run=True,
+        )  # fmt: skip
+        assert result["transaction"]["outcome"] == "rolled_back"
+        assert any("cannot be detected" in w for w in result["warnings"])
+
     async def test_ddl_is_rejected_in_dry_run(self, service: AdminerService) -> None:
         with pytest.raises(PolicyError, match="commits implicitly"):
             await run(service, "CREATE TABLE dry_table (a int)", "admin", dry_run=True)

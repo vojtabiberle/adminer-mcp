@@ -46,6 +46,8 @@ The seeds contain the cases the parser must handle: NULL vs. empty string, multi
 
 The integration tests change data (they insert into the log tables). Recreate the environment with `down -v` for a clean state.
 
+Each run makes failed logins on purpose (wrong-password tests, the `login_failed` fixture). Adminer blocks the IP address after 30 failed logins in 30 minutes, separately in each Adminer container, and the tests then fail with `LockedOutError`. When you run the suite many times in a row (for example over several server versions), recreate the Adminer containers: `docker compose -f docker/compose.yml up -d --force-recreate adminer adminer-pdo`. CI starts fresh containers in every job.
+
 ## Test layers
 
 | Layer | What | How to run |

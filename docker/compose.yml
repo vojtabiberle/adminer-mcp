@@ -48,7 +48,8 @@ services:
     volumes:
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "app"]
+      # TCP, not the socket: during the seed the server accepts only socket connections.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "app"]
       interval: 2s
       timeout: 5s
       retries: 30

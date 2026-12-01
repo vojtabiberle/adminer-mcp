@@ -9,7 +9,14 @@ import pytest
 
 from adminer_mcp.dialects import get_dialect
 from adminer_mcp.errors import PolicyError
-from adminer_mcp.safety import Category, ExecuteMode, check_execute, check_query, classify
+from adminer_mcp.safety import (
+    Category,
+    ExecuteMode,
+    check_execute,
+    check_query,
+    classify,
+    transaction_open_at_end,
+)
 
 MY = get_dialect("server")
 
@@ -27,6 +34,8 @@ def categories(sql: str) -> list[Category]:
         ("SELECT 1", Category.READ),
         ("SELECT * FROM orders WHERE id = 1", Category.READ),
         ("SHOW TABLES", Category.READ),
+        ("SHOW TABLES LIKE 'ord%'", Category.READ),
+        ("SHOW DATABASES WHERE `Database` LIKE 'a%'", Category.READ),
         ("SHOW CREATE TABLE orders", Category.READ),
         ("DESCRIBE orders", Category.READ),
         ("DESC orders", Category.READ),
@@ -50,7 +59,15 @@ def categories(sql: str) -> list[Category]:
         ("ANALYZE NO_WRITE_TO_BINLOG TABLE orders", Category.DDL),
         # SET
         ("SET NAMES utf8mb4", Category.SESSION),
+        ("SET NAMES 'latin1' COLLATE latin1_swedish_ci", Category.SESSION),
         ("SET CHARACTER SET utf8mb4", Category.SESSION),
+        ("SET CHARSET ascii", Category.SESSION),
+        # multibyte charsets where a backslash can end a character (review finding)
+        ("SET NAMES gbk", Category.UNKNOWN),
+        ("SET CHARACTER SET sjis", Category.UNKNOWN),
+        ("SET character_set_client = big5", Category.UNKNOWN),
+        ("SET @@session.character_set_connection = 'cp932'", Category.UNKNOWN),
+        ("SET character_set_results = utf8mb4", Category.SESSION),
         ("SET @a = 1", Category.SESSION),
         ("SET @a := 1, @b = 'x'", Category.SESSION),
         ("SET SESSION sql_safe_updates = ON", Category.SESSION),
@@ -132,6 +149,9 @@ def test_category(sql: str, expected: Category) -> None:
         ("SELECT 1; /*!50000 DELETE FROM orders */", "executable comments"),
         ("/*! DROP TABLE orders */", "executable comments"),
         ("SELECT 1 /*M!100000 , SLEEP(5) */", "executable comments"),
+        # MySQL reads '--<tab>' as a comment, Adminer does not (review finding)
+        ("SELECT 1 --\t; SET SESSION TRANSACTION READ WRITE; SELECT 2", "with a space"),
+        ("INSERT INTO log (message) VALUES ('x') --\r; DROP TABLE orders", "with a space"),
     ],
 )
 def test_always_rejected(sql: str, reason: str) -> None:
@@ -212,6 +232,8 @@ class TestQueryPolicy:
             ("SET @x = (SELECT SLEEP(5))", "sleep"),
             ("SELECT * FROM t INTO OUTFILE '/tmp/x'", "writes a file"),
             ("LOCK TABLES t READ", "transaction"),
+            ("SHOW DATABASES WHERE get_lock('x', 0) = 1", "get_lock"),
+            ("SET NAMES gbk; SELECT 1", "character set"),
         ],
     )
     def test_rejected(self, sql: str, message: str) -> None:
@@ -233,6 +255,14 @@ def execute(sql: str, **overrides: Any) -> Any:
 
 
 class TestExecutePolicy:
+    @pytest.mark.parametrize(
+        "sql", ["DELETE FROM orders WHERE -1", "DELETE FROM orders WHERE '1'",
+                "UPDATE orders SET a = 1 WHERE '2abc'"],
+    )  # fmt: skip
+    def test_constant_true_where(self, sql: str) -> None:
+        with pytest.raises(PolicyError, match="changes every row of orders"):
+            execute(sql)
+
     def test_replace_and_update_limit(self) -> None:
         execute("REPLACE INTO log (id, message) VALUES (1, 'x')")
         with pytest.raises(PolicyError, match="changes every row of orders"):
@@ -273,3 +303,41 @@ class TestExecutePolicy:
     def test_modes(self) -> None:
         assert execute("UPDATE t SET a = 1 WHERE id = 1", dry_run=True).mode == ExecuteMode.DRY_RUN
         assert execute("BEGIN; UPDATE t SET a = 1 WHERE id = 1").mode == ExecuteMode.EXPLICIT
+
+
+@pytest.mark.parametrize(
+    ("sql", "open_at_end"),
+    [
+        ("START TRANSACTION; INSERT INTO t VALUES (1)", True),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); COMMIT", False),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); CREATE TABLE x (a int)", False),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); CALL p()", True),  # CALL does not commit
+        ("START TRANSACTION; INSERT INTO t VALUES (1); DO 1", True),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); SET sql_mode = ''", True),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); ANALYZE SELECT 1", True),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); ANALYZE TABLE t", False),
+        ("START TRANSACTION; INSERT INTO t VALUES (1); LOCK TABLES t WRITE", False),
+        ("START TRANSACTION; SAVEPOINT a; ROLLBACK TO SAVEPOINT a", True),
+        ("SET autocommit = 0", False),
+        ("SET autocommit = 0; INSERT INTO t VALUES (1)", True),
+        ("SET autocommit = 'OFF'; INSERT INTO t VALUES (1)", True),
+        ("SET autocommit = 0; INSERT INTO t VALUES (1); COMMIT", False),
+        ("SET autocommit = 0; INSERT INTO t VALUES (1); COMMIT; INSERT INTO t VALUES (2)", True),
+        ("SET autocommit = 0; INSERT INTO t VALUES (1); SET autocommit = 1", False),
+    ],
+)
+def test_transaction_open_at_end(sql: str, open_at_end: bool) -> None:
+    statements = classify(sql, MY).statements
+    assert transaction_open_at_end(statements, MY) is open_at_end
+
+
+def test_transaction_open_at_end_stops_at_the_failed_statement() -> None:
+    statements = classify("INSERT INTO t VALUES (1); START TRANSACTION; COMMIT", MY).statements
+    assert transaction_open_at_end(statements, MY, failed=3)
+    assert not transaction_open_at_end(statements, MY, failed=2)
+
+
+def test_warning_ignores_a_transaction_closed_by_ddl() -> None:
+    plan = execute("START TRANSACTION; INSERT INTO t VALUES (1); CREATE TABLE x (a int)",
+                   allow_ddl=True)  # fmt: skip
+    assert plan.warnings == []
