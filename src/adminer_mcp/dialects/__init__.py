@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from adminer_mcp.dialects.base import Dialect
+from adminer_mcp.dialects.base import Dialect, Flavor
+from adminer_mcp.dialects.mysql import MySqlDialect
 from adminer_mcp.dialects.pgsql import PostgresDialect
 from adminer_mcp.errors import UnsupportedError
 
 _DIALECTS: dict[str, Dialect] = {
-    dialect.adminer_driver: dialect for dialect in (PostgresDialect(),)
+    dialect.adminer_driver: dialect for dialect in (PostgresDialect(), MySqlDialect())
 }
 
 
@@ -21,4 +22,4 @@ def get_dialect(driver: str) -> Dialect:
         ) from None
 
 
-__all__ = ["Dialect", "get_dialect"]
+__all__ = ["Dialect", "Flavor", "get_dialect"]

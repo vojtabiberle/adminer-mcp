@@ -1,6 +1,6 @@
 # SQL safety
 
-Decisions: [ADR-0004](adr/0004-no-transaction-wrapping.md), [ADR-0005](adr/0005-read-only-session-guard.md), [ADR-0006](adr/0006-sql-classifier-and-write-gate.md), [ADR-0007](adr/0007-ddl-separate-flag.md).
+Decisions: [ADR-0004](adr/0004-no-transaction-wrapping.md), [ADR-0005](adr/0005-read-only-session-guard.md), [ADR-0006](adr/0006-sql-classifier-and-write-gate.md), [ADR-0007](adr/0007-ddl-separate-flag.md), [ADR-0016](adr/0016-mysql-non-transactional-tables.md). MySQL and MariaDB rules: [RFC-0002](rfc/0002-mysql-mariadb-dialect.md).
 
 ## Principle
 
@@ -29,14 +29,42 @@ Categories:
 
 `CALL` and `DO` are in `ddl` because they run arbitrary code. `EXECUTE` is `unknown` because a prepared statement can do anything.
 
-Always rejected, in both tools: the psql meta-command `\connect` (use the `database` parameter) and `DELIMITER`.
+Always rejected, in both tools: the psql meta-command `\connect` (use the `database` parameter) and `DELIMITER`; for MySQL also `USE` and any SQL that contains an executable comment `/*! … */` or `/*M! … */` (Adminer runs it, but the classifier cannot see it).
+
+The rules that differ per driver are data on the dialect (`dialects/*.py`); the logic is the same.
+
+### MySQL and MariaDB
+
+| Statement | Category | Why |
+|---|---|---|
+| `REPLACE` | `dml` | parsed like `INSERT` |
+| `DESCRIBE`, `DESC`, `EXPLAIN <table>` | `read` | they describe a table |
+| `EXPLAIN [FORMAT=…] [EXTENDED] [PARTITIONS] <statement>` | `read`; with `ANALYZE` the category of the statement | |
+| MariaDB `ANALYZE [FORMAT=…] <statement>` | the category of the statement | it runs the statement; `ANALYZE TABLE` stays `ddl` |
+| `HELP` | `read` | |
+| `LOCK TABLES`, `UNLOCK TABLES`, `XA …`, `SET autocommit` | `transaction` | they commit an open transaction implicitly |
+| `RESET …` | `unknown` | a server command (`RESET MASTER`, `RESET PERSIST`), not a setting reset |
+| `SELECT … INTO OUTFILE/DUMPFILE` | `unknown` | writes a file on the database server |
+| `SELECT … INTO @var` | `dml` | |
+| `LOAD DATA`, `RENAME`, `OPTIMIZE`, `REPAIR`, `CHECK`, `CHECKSUM`, `FLUSH`, `PURGE`, `KILL`, `INSTALL`, `HANDLER`, `START`/`STOP REPLICA`, `SHUTDOWN`, … | `unknown` | |
+
+`SET` is split into its assignments at top-level commas, every assignment is classified, and the strictest category wins. The values are parsed, so their functions are checked too.
+
+| Assignment | Category |
+|---|---|
+| `@var = …`, `NAMES`, `CHARACTER SET`, `CHARSET`, other session variables | `session` |
+| scope `GLOBAL`, `PERSIST`, `PERSIST_ONLY`, `@@global.…`, `@@persist.…` | `unknown` (a server-wide change) |
+| `transaction_read_only`, `tx_read_only` in any form (`SESSION`, `LOCAL`, `@@`, `@@session.`), `TRANSACTION …`, `ROLE` | `session_privileged` |
+| `autocommit` | `transaction` |
+| `sql_mode` | `unknown` (it changes how the following SQL is parsed) |
+| `PASSWORD`, `DEFAULT ROLE`, `RESOURCE GROUP`, `STATEMENT … FOR …` | `unknown` |
 
 ## Rules for the `query` tool
 
 - All statements must be `read` or `session`. Otherwise `PolicyError` with the list of statements and categories and the hint "use `execute`".
-- **Functions with side effects** in an otherwise read query are forbidden (best effort, list per dialect). For PostgreSQL: `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_advisory_*lock*`, `pg_try_advisory_*lock*`, `nextval`, `setval`, `set_config`, `lo_*`, `dblink*`, `pg_read_*file`, `pg_ls_dir`, `pg_file_write`, `pg_switch_wal`, `pg_create_*_replication_slot`, `pg_drop_replication_slot`, `pg_sleep*`.
+- **Functions with side effects** in an otherwise read query are forbidden (best effort, list per dialect). For PostgreSQL: `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_advisory_*lock*`, `pg_try_advisory_*lock*`, `nextval`, `setval`, `set_config`, `lo_*`, `dblink*`, `pg_read_*file`, `pg_ls_dir`, `pg_file_write`, `pg_switch_wal`, `pg_create_*_replication_slot`, `pg_drop_replication_slot`, `pg_sleep*`. For MySQL: `sleep`, `benchmark`, `get_lock`, `release_lock`, `release_all_locks`, `load_file`, `master_pos_wait`, `source_pos_wait`, `wait_for_executed_gtid_set`, `wait_until_sql_thread_after_gtids`, `nextval`, `setval`, `sys_exec`, `sys_eval`.
 - `EXPLAIN ANALYZE` passes only if the inner statement is `read`.
-- The read-only prelude (ADR-0005) is prepended to the SQL. Statements that would turn it off (`SET … transaction_read_only`, `SET SESSION CHARACTERISTICS`, `RESET ALL`) are rejected.
+- The read-only prelude (ADR-0005) is prepended to the SQL: `SET default_transaction_read_only = on;` (PostgreSQL) or `SET SESSION TRANSACTION READ ONLY;` (MySQL). Statements that would turn it off (`SET … transaction_read_only` in any form, `SET SESSION CHARACTERISTICS`, `SET [SESSION] TRANSACTION`, `RESET ALL`) are rejected. `SET GLOBAL` is rejected too: MySQL runs it even in a read-only session.
 
 ## Rules for the `execute` tool
 
@@ -53,7 +81,8 @@ Always rejected, in both tools: the psql meta-command `\connect` (use the `datab
 - **`atomic` and `dry_run`** ([RFC-0001](rfc/0001-transactions-within-one-request.md)):
   - cannot be combined;
   - reject `transaction` statements (`BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, …): an inner `COMMIT` would end the block early, and in a dry run it would save the changes;
-  - reject DDL in dialects without transactional DDL (PostgreSQL has it);
+  - reject DDL in dialects without transactional DDL (PostgreSQL has it, MySQL does not), and in MySQL the statements that commit implicitly (`LOCK TABLES`, `UNLOCK TABLES`, `SET autocommit`, `XA`);
+  - MySQL: check the storage engine of every table that a statement writes, in one extra read-only request, and reject the call before anything runs if a table uses an engine that does not roll back (anything but InnoDB, NDB, MyRocks, TokuDB), is a view, or is not found. Tables with triggers get a warning: triggers can write to other tables (MySQL shows triggers only to users with the `TRIGGER` privilege). After a `dry_run`, warning 1196 on the `ROLLBACK` sets the outcome `rollback_incomplete` (ADR-0016);
   - `dry_run` also rejects functions whose effects a rollback does not undo. For PostgreSQL: `nextval`, `setval`, `dblink*`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_advisory_lock*`, `pg_try_advisory_lock*`, `pg_file_write`. Side effects inside triggers or `DO` blocks cannot be detected;
   - `dry_run` keeps all other rules, including the WHERE guard: a full-table dry run still locks and processes the whole table.
 - Without `atomic`/`dry_run`, a `BEGIN` without a later `COMMIT`/`ROLLBACK` is allowed, but the result warns that Adminer will roll the transaction back ([ADR-0012](adr/0012-report-adminer-rollback.md)).
@@ -67,6 +96,7 @@ The classifier splits SQL with sqlglot; Adminer uses its own parser (see [admine
 - `query` rejects SQL that sqlglot cannot parse (category `unknown`).
 - `DELIMITER` and `\connect` are always rejected; `COPY` is never a read, so `query` rejects it.
 - After execution, the number of statements from the classifier is compared with the number of `pre[id^=sql-]` blocks in the response. A difference is returned as a warning and logged. For `query`, it signals a classifier bug that must be fixed.
+- MySQL: executable comments (`/*! … */`) are rejected, because Adminer runs them and sqlglot drops them. With the server `sql_mode` `NO_BACKSLASH_ESCAPES`, Adminer splits strings with backslashes differently from sqlglot, so SQL with a backslash is rejected on such servers (the MCP server reads `sql_mode` once per session, ADR-0015). `SET sql_mode` is `unknown` for the same reason.
 
 ## What the MCP server does not do
 

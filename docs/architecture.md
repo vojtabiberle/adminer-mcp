@@ -11,14 +11,15 @@ adminer-mcp ──────────────────────�
    server.py      MCP tool registration (MCPServer), errors → ToolError
    service.py     tool logic: targets, read-only prelude, wrapping, output
    safety.py      SQL classification and policy (read / DML / DDL / other)
-   dialects/      SQL and specifics for each Adminer driver
+   categories.py  statement categories (shared by safety and the dialects)
+   dialects/      SQL and specifics for each Adminer driver (pgsql, server)
    client.py      HTTP session per profile: login, token, relogin, logout
    parser.py      HTML → structured results
    config.py      profiles, passwords (env / keyring)
 └──────────────────────────────────────────────────────────┘
    │  HTTPS (cookie session, CSRF token)
    ▼
-Adminer 6.3.1 (PHP, behind VPN) ──► database (PostgreSQL, …)
+Adminer 6.3.1 (PHP, behind VPN) ──► database (PostgreSQL, MySQL, MariaDB)
 ```
 
 The MCP server runs locally as a process started by the MCP client. It never talks to the database directly, only through the Adminer "SQL command" page (see [adminer-protocol.md](adminer-protocol.md)).
@@ -45,24 +46,25 @@ One instance per profile, created at first use.
 Stateless functions over HTML (selectolax / lexbor, HTML5 parser):
 
 - `is_login_page`, `page_errors`, `extract_token`, `extract_version`, `is_locked_out`, `locked_out_minutes`,
-- `parse_sql_page(html) -> SqlPage`: walks `#content` in document order and assigns each result, message, error and warning to the last `pre id='sql-N'`. Sets `adminer_rolled_back` on the `ROLLBACK -- Adminer` marker.
+- `parse_sql_page(html) -> SqlPage`: walks `#content` in document order and assigns each result, message, error and warning to the last `pre id='sql-N'`. Sets `adminer_rolled_back` on the `ROLLBACK -- Adminer` marker. Tables inside `div#warnings-N` (MySQL `SHOW WARNINGS`) become warning text, not results. If one statement has several results (MySQL `CALL`), the outcome is the error if there is one, else the first result set, else the last outcome; the rest is counted in `dropped_results`.
 
 Models (`models.py`):
 
 | Type | Content |
 |---|---|
-| `Statement` | `index`, `sql`, `outcome`, `warnings` (database notices) |
+| `Statement` | `index`, `sql`, `outcome`, `warnings` (PostgreSQL notices, MySQL warnings), `dropped_results` |
 | `ResultSet` | `columns: [Column(name, type, table)]`, `rows: [[str \| Binary \| None]]`, `total_rows` |
 | `Affected` | `affected_rows` |
 | `Empty` | "No rows." – result without rows and without column names |
 | `StatementError` | `message` |
 | `Binary` | `size` of a non-UTF-8 value whose content Adminer does not print |
+| `ServerInfo` | database, user, version, `sql_mode`, flavor (`postgres`, `mysql`, `mariadb`); cached per login session |
 
 An unknown response shape raises `ProtocolError` with an excerpt. A statement without an outcome is a `ProtocolError` too. The parser never silently returns an empty result.
 
 ### `safety.py`
 
-SQL classification and policy, see [sql-safety.md](sql-safety.md). `classify(sql, dialect)` returns the statements with their category, unrestricted tables and called functions. `check_query` and `check_execute` raise `PolicyError`; `check_execute` also returns the execute mode (`none`, `explicit`, `atomic`, `dry_run`) and warnings. No I/O.
+SQL classification and policy, see [sql-safety.md](sql-safety.md). `classify(sql, dialect)` returns the statements with their category, unrestricted tables, written tables and called functions. The rules that differ per dialect are data on the `Dialect`; the logic stays in `safety.py`. `check_query` and `check_execute` raise `PolicyError`; `check_execute` also returns the execute mode (`none`, `explicit`, `atomic`, `dry_run`) and warnings. No I/O.
 
 ### `dialects/`
 
@@ -74,14 +76,19 @@ SQL classification and policy, see [sql-safety.md](sql-safety.md). `classify(sql
 | `sqlglot_dialect` | dialect for the classifier (`postgres`, `mysql`, …) |
 | `supports_schemas` | whether the `schema` (`ns`) parameter applies |
 | `transactional_ddl`, `supports_dry_run` | whether DDL can be rolled back; whether `dry_run` is enabled (ADR-0013, ADR-0014) |
+| `transactional_engines`, `sql_engines()` | engines that roll back; if set, `atomic` and `dry_run` check the engine of every target table first (ADR-0016) |
+| `adminer_reports_rollback` | whether Adminer can print `ROLLBACK -- Adminer`; if not, the service infers it (ADR-0017) |
+| `uses_server_info`, `sql_server_info()`, `flavor_of()` | server version, flavor and `sql_mode`, fetched lazily (ADR-0015) |
 | `side_effect_functions`, `non_rollbackable_functions` | fnmatch patterns that `query` and `dry_run` reject |
 | `guarded_settings` | settings that `query` must not change (read-only guard) |
+| `set_syntax`, `keyword_categories`, `dml_keywords`, `explain_keywords`, `explain_options`, `explain_table`, `analyze_runs_statement`, `rejected_keywords`, `rejected_patterns` | classifier data (RFC-0002) |
 | `begin_sql`, `commit_sql`, `rollback_sql` | transaction statements for `atomic` and `dry_run` |
-| `read_only_prelude()` | read-only session guard for `query` (ADR-0005), e.g. `SET default_transaction_read_only = on;` |
-| `sql_list_databases()`, `sql_list_schemas()`, `sql_list_tables(schema)`, `sql_describe_table(table, schema)` | SQL for metadata |
-| `sql_explain(sql, analyze)` | EXPLAIN form |
+| `read_only_prelude()` | read-only session guard for `query` (ADR-0005): `SET default_transaction_read_only = on;` (PostgreSQL), `SET SESSION TRANSACTION READ ONLY;` (MySQL) |
+| `sql_list_databases()`, `sql_list_schemas()`, `sql_list_tables(schema)`, `sql_describe_table(table, schema)` | SQL for metadata, with the same output columns for every dialect |
+| `sql_explain(sql, analyze, flavor)` | EXPLAIN form |
+| `quote_literal()` | string literal; MySQL also doubles backslashes |
 
-`get_dialect(driver)` returns the dialect or raises `UnsupportedError`. The MVP implements `pgsql.py`. More drivers come through PRD/RFC, see [ADR-0009](adr/0009-dialect-modules.md). Drivers without SQL (e.g. `mongo`, `elastic`) need their own RFC: the classifier and the metadata do not apply to them.
+`get_dialect(driver)` returns the dialect or raises `UnsupportedError`. Implemented: `pgsql.py` (PostgreSQL) and `mysql.py` (driver `server`: MySQL and MariaDB, ADR-0015). More drivers come through PRD/RFC, see [ADR-0009](adr/0009-dialect-modules.md). Drivers without SQL (e.g. `mongo`, `elastic`) need their own RFC: the classifier and the metadata do not apply to them.
 
 ### `service.py` – `AdminerService`
 
@@ -89,7 +96,8 @@ The tool logic, testable without the MCP layer.
 
 - Resolves the target of a call: profile (parameter, else `default_profile`), database and schema (parameter, else the profile value, else none).
 - Read tools and metadata run behind the read-only prelude; the result of the prelude is removed and the statement indexes are shifted back.
-- `execute` wraps the SQL for `atomic` (`BEGIN; … ; COMMIT;`) and `dry_run` (`BEGIN; … ; ROLLBACK;`), removes the results of the added statements and reports the `transaction` outcome (RFC-0001).
+- `execute` wraps the SQL for `atomic` (`BEGIN; … ; COMMIT;`) and `dry_run` (`BEGIN; … ; ROLLBACK;`), removes the results of the added statements and reports the `transaction` outcome (RFC-0001). For dialects with `transactional_engines` it first checks the engines of the target tables, and after a `dry_run` it reads the warnings of its `ROLLBACK` (ADR-0016). Where Adminer prints no rollback marker, it infers the final rollback (ADR-0017).
+- Fetches the server info (`ServerInfo`) lazily, when the flavor or the `sql_mode` decides something (ADR-0015), and for `adminer-mcp check`.
 - Builds the output: rows limited by `max_rows`, cells by `max_cell_chars`, the rows of one result by `MAX_OUTPUT_CHARS` (200,000 characters); warnings for results larger than the output (ADR-0010), failed statements, a statement count that differs from the classifier, and an untested Adminer version.
 - `shutdown()` logs out all clients in parallel and closes them (ADR-0011).
 
@@ -106,7 +114,7 @@ Entry point `adminer-mcp`:
 
 - `adminer-mcp` or `adminer-mcp serve` runs the MCP server on stdio,
 - `adminer-mcp set-password <profile>` stores the password in the keyring (reads it with `getpass`),
-- `adminer-mcp check [<profile>]` logs in and prints the Adminer version, the database, the user and the server version.
+- `adminer-mcp check [<profile>]` logs in and prints the Adminer version, the database, the user, the server version and, for MySQL, the `sql_mode`.
 
 ## Request flow – `query`
 
@@ -179,16 +187,27 @@ adminer-mcp/
       __init__.py             # registry driver id → Dialect
       base.py
       pgsql.py
+      mysql.py                # driver `server`: MySQL and MariaDB
   tests/
+    fixture_sets.py           # fixture directories per Adminer version and backend
     unit/                     # parser (fixtures), client (MockTransport), safety, config, dialects
     integration/              # against Adminer in Docker, through the service and an MCP client
+      backends.py             # what differs between the servers and extensions
+      test_contract.py        # scenarios shared by all backends
+      test_pgsql.py  test_mysql.py
     fixtures/
       record.py               # records the fixtures from the Docker environment
-      adminer-6.3.1/          # saved HTML responses
+      structure.py            # markup skeleton of fixtures (canary diff)
+      adminer-6.3.1/<backend>/   # saved HTML responses: pgsql, pgsql-pdo, mysql, mysql-pdo, mariadb, mariadb-pdo
   docker/
-    compose.yml               # adminer 6.3.1 + postgres 17
-    adminer/Dockerfile        # php:8.4-apache + pgsql + adminer-6.3.1.php (SHA-256 checked)
+    compose.yml               # adminer (native), adminer-pdo, postgres, mysql, mariadb; image versions as variables
+    adminer/Dockerfile        # php:8.4-apache, targets native (pgsql, mysqli) and pdo; adminer.php SHA-256 checked
     postgres/init.sql         # seed with parser edge cases, roles reader/writer
+    mysql/init.sql            # the same for MySQL and MariaDB, plus MyISAM, trigger, procedure
+  .github/
+    test-matrix.json          # server versions of the integration tests (ADR-0019)
+    workflows/ci.yml          # lint, types, unit tests, integration matrix
+    workflows/adminer-canary.yml   # weekly run against the newest Adminer release
   docs/
 ```
 

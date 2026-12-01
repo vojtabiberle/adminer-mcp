@@ -75,6 +75,9 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs the Docker test environment (docker compose -f docker/compose.yml up)",
     "slow: long-running test, not run by default",
+    "pgsql: integration test against PostgreSQL",
+    "mysql: integration test against MySQL",
+    "mariadb: integration test against MariaDB",
 ]
 addopts = "-m 'not slow'"
 

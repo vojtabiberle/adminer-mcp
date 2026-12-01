@@ -1,0 +1,164 @@
+# Weekly run of all tests against the newest Adminer release (ADR-0019, RFC-0003).
+# A failure opens or updates the issue labeled adminer-canary; the next green run closes it.
+# Started by hand, it tests a chosen Adminer version before the real server is upgraded.
+# GitHub disables scheduled workflows after 60 days without repository activity; running
+# this workflow by hand enables the schedule again.
+name: Adminer canary
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      adminer_version:
+        description: Adminer version to test (for example 6.4.0), or latest
+        required: true
+        default: latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adminer-canary
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve the Adminer release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+      include: ${{ steps.release.outputs.include }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.adminer_version || 'latest' }}
+        run: |
+          if [ "$REQUESTED" = latest ]; then
+            path=repos/vrana/adminer/releases/latest
+          else
+            path="repos/vrana/adminer/releases/tags/v${REQUESTED#v}"
+          fi
+          release=$(gh api "$path")
+          version=$(jq -r '.tag_name | ltrimstr("v")' <<<"$release")
+          digest=$(jq -r --arg name "adminer-$version.php" \
+            '.assets[] | select(.name == $name) | .digest // empty' <<<"$release")
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "::error::Release v$version has no sha256 digest for adminer-$version.php"; exit 1 ;;
+          esac
+          echo "Adminer $version, sha256 ${digest#sha256:}"
+          {
+            echo "version=$version"
+            echo "sha256=${digest#sha256:}"
+            echo "include=$(jq -c '[.servers[] | (. + {adminer: "native"}), (. + {adminer: "pdo"})]' .github/test-matrix.json)"
+          } >> "$GITHUB_OUTPUT"
+
+  fixtures:
+    name: Fixtures and parser tests (Adminer ${{ needs.resolve.outputs.version }})
+    needs: resolve
+    runs-on: ubuntu-latest
+    env:
+      ADMINER_VERSION: ${{ needs.resolve.outputs.version }}
+      ADMINER_SHA256: ${{ needs.resolve.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: docker compose -f docker/compose.yml up -d --build --wait
+      - name: Record fixtures
+        run: uv run python tests/fixtures/record.py --version "$ADMINER_VERSION" --out "canary/adminer-$ADMINER_VERSION"
+      - name: Parser and client tests over the pinned and the new fixtures
+        run: |
+          dirs=$(printf '%s,' tests/fixtures/adminer-*)
+          ADMINER_FIXTURE_DIRS="${dirs}canary/adminer-$ADMINER_VERSION" uv run pytest tests/unit
+      - name: Markup diff against the pinned fixtures
+        if: always()
+        run: |
+          pinned=$(printf '%s\n' tests/fixtures/adminer-* | sort -V | tail -1)
+          uv run python tests/fixtures/structure.py "$pinned" canary/structure-pinned
+          uv run python tests/fixtures/structure.py "canary/adminer-$ADMINER_VERSION" canary/structure-new
+          diff -ru canary/structure-pinned canary/structure-new > canary/structure.diff || true
+          echo "Changed files: $(grep -c '^diff ' canary/structure.diff || true)"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adminer-${{ env.ADMINER_VERSION }}-fixtures
+          path: canary/
+      - if: failure()
+        run: docker compose -f docker/compose.yml logs
+      - if: always()
+        run: docker compose -f docker/compose.yml down -v
+
+  integration:
+    name: Integration (${{ matrix.image }}, Adminer ${{ needs.resolve.outputs.version }} ${{ matrix.adminer }})
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.include) }}
+    env:
+      ADMINER_VERSION: ${{ needs.resolve.outputs.version }}
+      ADMINER_SHA256: ${{ needs.resolve.outputs.sha256 }}
+      ADMINER_SERVICE: ${{ matrix.adminer == 'pdo' && 'adminer-pdo' || 'adminer' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - name: Start Adminer and ${{ matrix.image }}
+        run: |
+          export "${{ matrix.variable }}=${{ matrix.image }}"
+          docker compose -f docker/compose.yml up -d --build --pull always --wait "$ADMINER_SERVICE" "${{ matrix.service }}"
+      - run: uv run pytest tests/integration
+        env:
+          IT_BACKENDS: ${{ matrix.backend }}
+          IT_ADMINER: ${{ matrix.adminer }}
+          IT_EXPECTED_SERVER_VERSION: ${{ matrix.version }}
+          ADMINER_EXPECTED_VERSION: ${{ env.ADMINER_VERSION }}
+      - if: failure()
+        run: docker compose -f docker/compose.yml logs
+      - if: always()
+        run: docker compose -f docker/compose.yml down -v
+
+  report:
+    name: Open or close the canary issue
+    needs: [resolve, fixtures, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.resolve.outputs.version || inputs.adminer_version || 'latest' }}
+      RESULTS: ${{ needs.resolve.result }} ${{ needs.fixtures.result }} ${{ needs.integration.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          label=adminer-canary
+          gh label create "$label" --color D93F0B --description "Adminer release canary (ADR-0019)" 2>/dev/null || true
+          issue=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          if [ "$RESULTS" = "success success success" ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "The canary passes again with Adminer $VERSION: $RUN_URL"
+            fi
+            exit 0
+          fi
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion == "failure") | "- " + .name')
+          body=$(printf 'The canary failed with Adminer %s.\n\nFailed jobs:\n%s\n\nRun: %s\n\nThe artifact adminer-%s-fixtures contains the new fixtures and a markup diff against the pinned version. See docs/development.md, "New Adminer version".' \
+            "$VERSION" "${failed:-- (see the run)}" "$RUN_URL" "$VERSION")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --label "$label" --title "Adminer canary fails with Adminer $VERSION" --body "$body"
+          fi

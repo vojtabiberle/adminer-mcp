@@ -38,8 +38,8 @@ Database = Annotated[
 Schema = Annotated[
     str | None,
     Field(
-        description="Schema for this call (PostgreSQL). Needs a database. Default: the schema of"
-        " the profile, else the default search_path of the user."
+        description="Schema for this call (PostgreSQL only; MySQL has no schemas). Needs a"
+        " database. Default: the schema of the profile, else the default search_path of the user."
     ),
 ]
 MaxRows = Annotated[
@@ -98,28 +98,36 @@ def create_server(config: Config, service: AdminerService | None = None) -> MCPS
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_schemas(profile: Profile = None, database: Database = None) -> dict[str, Any]:
-        """List the non-system schemas in a database (PostgreSQL)."""
+        """List the non-system schemas in a database (PostgreSQL; MySQL has no schemas)."""
         return await _call(svc.list_schemas(profile, database))
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_tables(
         profile: Profile = None, database: Database = None, schema: Schema = None
     ) -> dict[str, Any]:
-        """List tables and views with type, estimated row count (from statistics) and comment.
+        """List tables and views with type, estimated row count (from statistics), comment and
+        storage engine (MySQL).
 
-        Without a schema, the tables of all non-system schemas are listed.
+        PostgreSQL: without a schema, the tables of all non-system schemas are listed.
+        MySQL/MariaDB: needs a database; the schema field holds the database name.
         """
         return await _call(svc.list_tables(profile, database, schema))
 
     @mcp.tool(annotations=READ_ONLY)
     async def describe_table(
-        table: Annotated[str, Field(description="Table name, optionally as schema.table.")],
+        table: Annotated[
+            str,
+            Field(
+                description="Table name, optionally as schema.table (PostgreSQL) or"
+                " database.table (MySQL)."
+            ),
+        ],
         profile: Profile = None,
         database: Database = None,
         schema: Schema = None,
     ) -> dict[str, Any]:
-        """Describe a table: columns (type, nullable, default, comment), primary key, indexes
-        and foreign keys."""
+        """Describe a table: columns (type, nullable, default, comment, extra such as MySQL
+        auto_increment), primary key, indexes, foreign keys and the storage engine (MySQL)."""
         return await _call(svc.describe_table(table, profile, database, schema))
 
     @mcp.tool(annotations=READ_ONLY)
@@ -154,7 +162,8 @@ def create_server(config: Config, service: AdminerService | None = None) -> MCPS
         database: Database = None,
         schema: Schema = None,
     ) -> dict[str, Any]:
-        """Show the query plan of one statement (EXPLAIN, optionally EXPLAIN ANALYZE)."""
+        """Show the query plan of one statement (EXPLAIN, optionally EXPLAIN ANALYZE; on
+        MariaDB, ANALYZE)."""
         return await _call(svc.explain(sql, analyze, profile, database, schema))
 
     @mcp.tool()
@@ -210,7 +219,10 @@ def create_server(config: Config, service: AdminerService | None = None) -> MCPS
             is rejected unless allow_full_table is true.
             atomic=true wraps the SQL in BEGIN … COMMIT. dry_run=true wraps it in
             BEGIN … ROLLBACK: the statements really run (they take locks and cost the same as a
-            real run) but nothing is saved; side effects in triggers are not undone. Do not
+            real run) but nothing is saved; side effects in triggers are not undone. On MySQL,
+            atomic and dry_run need tables whose engine rolls back (InnoDB): other engines,
+            views and DDL are rejected, and a trigger that writes to a MyISAM table can still
+            keep its changes (outcome rollback_incomplete). Do not
             write BEGIN/COMMIT yourself with atomic or dry_run. A transaction never lasts
             longer than one call: Adminer rolls back an unfinished transaction at the end of
             the request, and the result then says rolled_back_by_adminer.

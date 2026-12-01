@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
+from adminer_mcp.categories import Category
 from adminer_mcp.client import AdminerClient
 from adminer_mcp.config import Config, Profile
-from adminer_mcp.dialects import Dialect, get_dialect
+from adminer_mcp.dialects import Dialect, Flavor, get_dialect
 from adminer_mcp.errors import AdminerMcpError, PolicyError, UnsupportedError
 from adminer_mcp.models import (
     Affected,
@@ -18,12 +20,15 @@ from adminer_mcp.models import (
     Cell,
     Empty,
     ResultSet,
+    ServerInfo,
     SqlPage,
     Statement,
     StatementError,
 )
 from adminer_mcp.safety import (
+    DDL_CATEGORIES,
     Classification,
+    ClassifiedStatement,
     ExecuteMode,
     check_execute,
     check_query,
@@ -37,6 +42,11 @@ SHUTDOWN_TIMEOUT = 10.0
 
 MAX_OUTPUT_CHARS = 200_000
 """Approximate upper bound for the rows of one tool result."""
+
+_NOT_ROLLED_BACK = "1196"
+"""MySQL warning: "Some non-transactional changed tables couldn't be rolled back"."""
+
+_AUTOCOMMIT_OFF = re.compile(r"autocommit\s*:?=\s*(?:0|off|false)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -103,6 +113,52 @@ class AdminerService:
             statement.index -= 1
         return statements, warnings
 
+    async def _server_info(self, target: Target) -> ServerInfo:
+        """Server version, flavor and sql_mode, cached per login session (ADR-0015)."""
+        client = self._client(target.profile)
+        if client.server_info is None:
+            plain = Target(target.profile, target.dialect, target.database, None)
+            [statement], _ = await self._read(plain, target.dialect.sql_server_info(), limit=1)
+            [[database, user, version, sql_mode]] = self._rows(statement)
+            version_text = str(version)
+            client.server_info = ServerInfo(
+                database=database if isinstance(database, str) else None,
+                user=user if isinstance(user, str) else None,
+                version=version_text,
+                sql_mode=sql_mode if isinstance(sql_mode, str) else None,
+                flavor=target.dialect.flavor_of(version_text),
+            )
+        return client.server_info
+
+    async def _check_backslashes(self, target: Target, sql: str) -> None:
+        """With NO_BACKSLASH_ESCAPES, Adminer and the classifier split strings differently."""
+        if "\\" not in sql or not target.dialect.uses_server_info:
+            return
+        info = await self._server_info(target)
+        if "NO_BACKSLASH_ESCAPES" in (info.sql_mode or "").upper():
+            raise PolicyError(
+                "The server runs with sql_mode NO_BACKSLASH_ESCAPES, where Adminer splits SQL"
+                " with backslashes differently from the MCP server. Remove the backslashes"
+                " (for example use CHAR(92) or a hex literal)."
+            )
+
+    async def server_info(self, profile: str | None) -> dict[str, Any]:
+        """Server info of a profile (the `check` command)."""
+        target = self._target(profile, None, None)
+        self._client(target.profile).server_info = None
+        info = await self._server_info(target)
+        client = self._client(target.profile)
+        return {
+            "profile": target.profile.name,
+            "adminer_version": client.version,
+            "database": info.database,
+            "user": info.user,
+            "version": info.version,
+            "flavor": info.flavor,
+            "sql_mode": info.sql_mode,
+            "warnings": [client.version_warning] if client.version_warning else [],
+        }
+
     # -- tools ----------------------------------------------------------------
 
     def list_profiles(self) -> list[dict[str, Any]]:
@@ -143,6 +199,11 @@ class AdminerService:
         self, profile: str | None, database: str | None, schema: str | None
     ) -> dict[str, Any]:
         target = self._target(profile, database, schema)
+        if not target.dialect.supports_schemas and not target.database:
+            raise PolicyError(
+                f"list_tables needs a database for the {target.dialect.adminer_driver} driver:"
+                " pass database (see list_databases)."
+            )
         sql = target.dialect.sql_list_tables(target.schema)
         rows = await self._metadata(
             Target(target.profile, target.dialect, target.database, None), sql
@@ -154,6 +215,7 @@ class AdminerService:
                 "type": row[2],
                 "estimated_rows": int(row[3]) if isinstance(row[3], str) else None,
                 "comment": row[4],
+                "engine": row[5],
             }
             for row in rows
         ]
@@ -178,7 +240,7 @@ class AdminerService:
             raise AdminerMcpError(
                 f"Table {where!r} was not found in database {target.database or '(default)'!r}."
             )
-        [(found_schema, name, kind, comment)] = info
+        [(found_schema, name, kind, comment, engine)] = info
         index_list = [
             {
                 "name": row[0],
@@ -197,6 +259,7 @@ class AdminerService:
             "name": name,
             "type": kind,
             "comment": comment,
+            "engine": engine,
             "columns": [
                 {
                     "name": row[0],
@@ -204,6 +267,7 @@ class AdminerService:
                     "nullable": row[2] == "t",
                     "default": row[3],
                     "comment": row[4],
+                    "extra": row[5],
                 }
                 for row in columns
             ],
@@ -249,6 +313,7 @@ class AdminerService:
         target = self._target(profile, database, schema)
         classification = classify(sql, target.dialect)
         check_query(classification, target.dialect)
+        await self._check_backslashes(target, sql)
         limit = self._max_rows(target.profile, max_rows)
         statements, warnings = await self._read(target, sql, limit)
         return self._result(target, statements, len(classification.statements), limit, warnings)
@@ -264,8 +329,12 @@ class AdminerService:
         target = self._target(profile, database, schema)
         if len(classify(sql, target.dialect).statements) != 1:
             raise PolicyError("explain takes exactly one statement.")
-        explain_sql = target.dialect.sql_explain(sql.strip().rstrip(";"), analyze)
+        flavor: Flavor | None = None
+        if analyze and target.dialect.uses_server_info:
+            flavor = (await self._server_info(target)).flavor
+        explain_sql = target.dialect.sql_explain(sql.strip().rstrip(";"), analyze, flavor)
         check_query(classify(explain_sql, target.dialect), target.dialect)
+        await self._check_backslashes(target, explain_sql)
         statements, warnings = await self._read(target, explain_sql, limit=10_000)
         return self._result(target, statements, 1, 10_000, warnings)
 
@@ -292,9 +361,12 @@ class AdminerService:
             dry_run=dry_run,
             profile_name=target.profile.name,
         )
+        await self._check_backslashes(target, sql)
         limit = self._max_rows(target.profile, max_rows)
         dialect = target.dialect
         wrapped = plan.mode in (ExecuteMode.ATOMIC, ExecuteMode.DRY_RUN)
+        if wrapped and dialect.transactional_engines:
+            plan.warnings.extend(await self._check_engines(target, classification))
         if wrapped:
             end = dialect.commit_sql if plan.mode == ExecuteMode.ATOMIC else dialect.rollback_sql
             # The newline and ';' end the agent SQL even if it ends with a line comment.
@@ -304,28 +376,107 @@ class AdminerService:
         page, warnings = await self._run(target, full_sql, limit)
         statements = page.statements
         count = len(classification.statements)
+        incomplete_rollback = False
         if wrapped:
             if not statements or isinstance(statements[0].outcome, StatementError):
                 raise AdminerMcpError("The MCP server could not start the transaction.")
+            end_statement = statements[1 + count] if len(statements) > 1 + count else None
+            incomplete_rollback = (
+                plan.mode == ExecuteMode.DRY_RUN
+                and end_statement is not None
+                and _NOT_ROLLED_BACK in (end_statement.warnings or "")
+            )
             statements = statements[1 : 1 + count]
             for statement in statements:
                 statement.index -= 1
         result = self._result(target, statements, count, limit, warnings + plan.warnings)
         result["transaction"] = self._transaction(
-            plan.mode, page, statements, classification, count, result["warnings"]
+            target.dialect, plan.mode, page, statements, classification, result["warnings"]
         )
+        if incomplete_rollback:
+            result["transaction"]["outcome"] = "rollback_incomplete"
+            result["warnings"] = [
+                w for w in result["warnings"] if not w.startswith("Dry run: the statements ran")
+            ]
+            result["warnings"].append(
+                "The rollback was incomplete: a non-transactional table (for example MyISAM,"
+                " changed through a trigger or a function) kept its changes. Check the data"
+                " (ADR-0016)."
+            )
         return result
+
+    async def _check_engines(self, target: Target, classification: Classification) -> list[str]:
+        """ADR-0016: atomic and dry_run only for tables whose engine rolls back."""
+        tables: list[tuple[str | None, str]] = []
+        for statement in classification.statements:
+            for table in statement.targets:
+                if table not in tables:
+                    tables.append(table)
+        if not tables:
+            return []
+        dialect = target.dialect
+        plain = Target(target.profile, dialect, target.database, None)
+        [engines], _ = await self._read(
+            plain, dialect.sql_engines(target.database, tables), limit=10_000
+        )
+        rows = self._rows(engines)
+        found = {(str(r[0]).lower(), str(r[1]).lower()): r for r in rows}
+        by_name: dict[str, list[list[Cell]]] = {}
+        for r in rows:
+            by_name.setdefault(str(r[1]).lower(), []).append(r)
+        problems: list[str] = []
+        with_triggers: list[str] = []
+        for database, name in tables:
+            db = database or target.database
+            row: list[Cell] | None
+            if db is not None:
+                row = found.get((db.lower(), name.lower()))
+            else:
+                candidates = by_name.get(name.lower(), [])
+                row = candidates[0] if len(candidates) == 1 else None
+            label = f"{db}.{name}" if db else name
+            if row is None:
+                problems.append(f"{label} was not found, so its engine cannot be checked")
+                continue
+            engine, table_type, triggers = row[2], row[3], row[4]
+            if table_type == "VIEW":
+                problems.append(f"{label} is a view; the engines of its tables are not checked")
+            elif not isinstance(engine, str) or engine.lower() not in dialect.transactional_engines:
+                problems.append(f"{label} uses the {engine} engine, which does not roll back")
+            if isinstance(triggers, str) and triggers != "0":
+                with_triggers.append(label)
+        if problems:
+            raise PolicyError(
+                "atomic and dry_run need tables whose changes a rollback undoes: "
+                + "; ".join(problems)
+                + ". Run execute without atomic and dry_run if the change is intended (ADR-0016)."
+            )
+        if with_triggers:
+            return [
+                f"Triggers on {', '.join(with_triggers)} can change other tables; their engines"
+                " were not checked and a rollback may not undo those changes (ADR-0016)."
+            ]
+        return []
 
     def _transaction(
         self,
+        dialect: Dialect,
         mode: ExecuteMode,
         page: SqlPage,
         statements: list[Statement],
         classification: Classification,
-        count: int,
         warnings: list[str],
     ) -> dict[str, Any]:
         failed = next((s.index for s in statements if isinstance(s.outcome, StatementError)), None)
+        rolled_back = page.adminer_rolled_back
+        inferred = False
+        if (
+            not rolled_back
+            and not dialect.adminer_reports_rollback
+            and mode in (ExecuteMode.NONE, ExecuteMode.EXPLICIT)
+            and _open_at_end(classification.statements, failed, dialect)
+        ):
+            rolled_back = inferred = True
         outcome = "none"
         if mode == ExecuteMode.DRY_RUN:
             outcome = "rolled_back" if failed else "dry_run_rolled_back"
@@ -344,11 +495,17 @@ class AdminerService:
                     outcome = "committed"
                 elif statement.index in ran and statement.keyword in ("ROLLBACK", "ABORT"):
                     outcome = "rolled_back"
-        if page.adminer_rolled_back and mode in (ExecuteMode.NONE, ExecuteMode.EXPLICIT):
+        if rolled_back and mode in (ExecuteMode.NONE, ExecuteMode.EXPLICIT):
             outcome = "rolled_back_by_adminer"
             warnings.append(
                 "Adminer rolled back an unfinished transaction at the end of the request;"
                 " no change from the transaction was saved (ADR-0012)."
+                + (
+                    " Adminer does not report this for this driver; the MCP server inferred it"
+                    " from the statements (ADR-0017)."
+                    if inferred
+                    else ""
+                )
             )
         if (
             failed is not None
@@ -456,6 +613,11 @@ class AdminerService:
             item.update(kind="error", error=outcome.message)
         if statement.warnings:
             item["warnings"] = statement.warnings
+        if statement.dropped_results:
+            warnings.append(
+                f"Statement {statement.index} returned {statement.dropped_results} more"
+                " result(s) that are not shown (for example further result sets of CALL)."
+            )
         return item
 
     def _rows_output(
@@ -483,3 +645,28 @@ class AdminerService:
         if isinstance(cell, str) and len(cell) > max_chars:
             return f"{cell[:max_chars]}… [truncated, {len(cell)} characters]", 1
         return cell, 0
+
+
+def _open_at_end(
+    statements: list[ClassifiedStatement], failed: int | None, dialect: Dialect
+) -> bool:
+    """Whether a transaction was still open when Adminer ended the request (ADR-0017).
+
+    Statements from the failed one on did not run (error_stops). In dialects without
+    transactional DDL, DDL and implicit-commit statements end the transaction.
+    """
+    open_transaction = False
+    for statement in statements:
+        if failed is not None and statement.index >= failed:
+            break
+        if statement.category == Category.TRANSACTION:
+            if statement.keyword in ("BEGIN", "START"):
+                open_transaction = True
+            elif statement.keyword == "SET":
+                # SET autocommit = 0 keeps every following change in an open transaction.
+                open_transaction = bool(_AUTOCOMMIT_OFF.search(statement.sql))
+            else:
+                open_transaction = False
+        elif not dialect.transactional_ddl and statement.category in DDL_CATEGORIES:
+            open_transaction = False
+    return open_transaction

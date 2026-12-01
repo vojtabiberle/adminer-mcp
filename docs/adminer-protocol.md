@@ -96,7 +96,7 @@ See `adminer/sql.inc.php`.
 
 - Adminer splits the SQL into statements by the delimiter itself. It respects quotes, comments, `$$` in PostgreSQL, `DELIMITER` and `COPY … FROM stdin`, and in PostgreSQL also the `\connect db` meta-command.
 - Each statement runs separately (`multi_query`) in autocommit mode; results are printed in order.
-- **At the end of every request** Adminer calls `driver()->rollback()`. An unfinished transaction (`BEGIN` without `COMMIT`) is rolled back and `ROLLBACK -- Adminer` is printed. An open transaction cannot stay open through Adminer.
+- **At the end of every request** Adminer calls `driver()->rollback()`. An unfinished transaction (`BEGIN` without `COMMIT`) is rolled back and `ROLLBACK -- Adminer` is printed, but only if `connection()->inTransaction()` says so. The MySQLi driver always returns `false` ("MySQLi exposes no API for it"), so with MySQLi the rollback is silent (ADR-0017). PgSql, PDO_PgSQL and PDO_MySQL ask the connection and print the marker. An open transaction cannot stay open through Adminer.
 - For `SELECT`, Adminer automatically runs `EXPLAIN` on a second connection (the "Explain" link in the footer). This cannot be disabled without `only_errors`.
 - Queries are stored in a history in the server-side session, including literals.
 
@@ -137,8 +137,10 @@ More notes:
 - **Numbers in messages have a thousands separator**: `5 / 1,500 rows`, `Query executed OK, 12,345 rows affected.`, `1,024 bytes` (`lang_format` calls `format_number` for every `%d`).
 - The automatic EXPLAIN of a `SELECT` is a second `table.nowrap` inside `div.explain` right after the result. It is not a result of the statement.
 - A `pre` without `id` is either the `ROLLBACK -- Adminer` marker or a statement that contains only a comment (printed but not run). Tell them apart by the text.
-- Database notices (e.g. `RAISE NOTICE`) are in `div#warnings-N` after the statement message.
-- An error message contains `<br>` between the error and its `CONTEXT`/`LINE` part. PostgreSQL errors have no `(errno)`.
+- Database notices (e.g. `RAISE NOTICE`) are in `div#warnings-N` after the statement message. PDO_PgSQL does not expose notices, so Adminer prints none.
+- **MySQL**: after every statement Adminer runs `SHOW WARNINGS` and prints the result as a `table.nowrap` (columns Level, Code, Message) inside `div#warnings-N`. This table is not a result of the statement. MariaDB repeats the warnings of the previous statement for a statement without tables.
+- **MySQL `CALL`** prints each result set of the procedure (table and footer) and then `Query executed OK`, all under one `pre id='sql-N'`. With PDO_MySQL, Adminer fails with "Cannot execute queries while there are pending result sets".
+- An error message contains `<br>` between the error and its `CONTEXT`/`LINE` part. PostgreSQL errors have no `(errno)`; MySQL errors have it: `Error in query (1146): Table 'app.nope' doesn't exist`.
 - The `title` attribute on `<th>` has the form `{orgtable}.{orgname} {type}`, or just `{type}`. For expressions without a table, the table can be missing.
 - **A result without rows does not return column names.** There is only "No rows."
 - The `p.sql-footer` footer contains `{limit} / {total} rows` if the result exceeded the limit, otherwise `{n} rows`.
@@ -166,6 +168,17 @@ Values are HTML-escaped and are **not shortened** on the SQL command page: `sele
 ### Row limit
 
 `limit` limits only the number of printed rows. PHP still loads the whole result (`store_result`) and reports the total count in the footer. A large `SELECT` without `LIMIT` therefore loads both the Adminer server and the database, even if the MCP server returns only a few rows.
+
+### MySQL and MariaDB (driver `server`)
+
+From `adminer/drivers/mysql.inc.php` and the test environment (RFC-0002):
+
+- **Extension:** Adminer uses `MySQLi` when it is loaded, otherwise `PDO_MySQL`. With PDO_MySQL, `th[title]` has no source table, and the type names are less precise (`blob` for `TEXT`, `null` for a `NULL` literal).
+- **Connection:** after connecting, Adminer runs `SET NAMES utf8mb4` and `SET sql_quote_show_create = 1, autocommit = 1`, and detects the flavor from the server info (MariaDB or MySQL). The flavor appears in the HTML only as breadcrumb text; the MCP server asks `SELECT VERSION()` instead (ADR-0015).
+- **Splitting:** the line comment is `#` or `-- ` (with a space). Strings use backslash escapes unless the server `sql_mode` contains `NO_BACKSLASH_ESCAPES` (`hasCStyleEscapes`). A statement that consists only of a comment is still run if it contains `/*!` or `/*M!` (an executable comment). A compound statement (`BEGIN … END` of a procedure) needs `DELIMITER`.
+- **`USE db`** is run on both connections (the second one is for EXPLAIN).
+- **Types in `th[title]`:** Adminer names (`int`, `bigint`, `varchar`, `text`, `blob`, `decimal`, `datetime`, `json` on MySQL, `text` for JSON on MariaDB, `char` for `SET` and `ENUM`). Binary data that is not UTF-8 is `<i>N bytes</i>`, as for PostgreSQL.
+- **Login error:** "Access denied for user 'x'@'host' (using password: YES)", with PDO prefixed by `SQLSTATE[HY000] [1045]`.
 
 ## Query result export
 
@@ -198,9 +211,11 @@ The version is in the navigation as `<span class='version'>6.3.1</span>` inside 
 - `pre[id^=sql-]` as the start of a statement result; `pre` without `id` with the text `ROLLBACK -- Adminer`
 - `table.nowrap` → `thead th[title]`, `tbody tr td`, a single `td > i` for NULL and binary data; tables inside `div.explain` are skipped
 - `p.message`, `p.error` (a summary `p.error` contains `a[href^="#sql-"]`), `p.sql-footer`, `div[id^=warnings-]`
+- MySQL: `div[id^=warnings-] table.nowrap` (Level, Code, Message) is a warning, not a result; several results under one `pre[id^=sql-]` (`CALL`)
+- the rollback marker depends on `inTransaction()` per extension (MySQLi: never printed)
 - the SQL form `form#form` (contains the query text and the history) is skipped
 - English texts: `Query executed OK, %d row(s) affected.`, `No rows.`, `Error in query`, `%d / %d rows` (with thousands separators), `%d byte(s)`, `Too many unsuccessful logins`, `Invalid CSRF token`, `Not found.`
 - `span.version`
 - the redirect rule for `ns` in `adminer/include/connect.inc.php`
 
-The fixtures in `tests/fixtures/adminer-6.3.1/` cover each item; `tests/fixtures/record.py` records them again.
+The fixtures in `tests/fixtures/adminer-6.3.1/<backend>/` cover each item for every backend (`pgsql`, `pgsql-pdo`, `mysql`, `mysql-pdo`, `mariadb`, `mariadb-pdo`); `tests/fixtures/record.py` records them again. The weekly canary records them from the newest Adminer release and runs the parser tests over them (ADR-0019).
