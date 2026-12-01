@@ -131,7 +131,10 @@ class TestSqlPage:
         page = parser.parse_sql_page(fx.load("sql_affected"))
         outcomes = [s.outcome for s in page.statements]
         assert isinstance(outcomes[1], ResultSet)
-        assert outcomes[1].rows == [["2", "a"], ["3", "b"]]
+        # The ids come from a sequence, which a rollback does not reset: they depend on what
+        # ran before the recording, so only the shape is checked.
+        assert [row[1] for row in outcomes[1].rows] == ["a", "b"]
+        assert all(str(row[0]).isdigit() for row in outcomes[1].rows)
         assert isinstance(outcomes[2], Affected) and outcomes[2].affected_rows == 2
         assert isinstance(outcomes[3], Affected) and outcomes[3].affected_rows == 0
         assert not page.adminer_rolled_back  # explicit ROLLBACK, nothing left open
