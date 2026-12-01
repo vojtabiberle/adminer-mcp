@@ -106,7 +106,24 @@ class MySqlDialect(Dialect):
             "MySQL executable comments (/*! … */) are not supported: Adminer runs them, but the"
             " classifier cannot check them",
         ),
+        (
+            re.compile(r"--[\t\r\x0b\x0c]"),
+            "'--' followed by a tab or another control character is a comment for MySQL but not"
+            " for Adminer, so the statements would split differently; write '-- ' with a space",
+        ),
     )
+
+    # MySQL manual, "Statements That Cause an Implicit Commit". CALL, DO, SET (except
+    # autocommit), PREPARE and HANDLER do not commit.
+    implicit_commit_keywords = frozenset(
+        {
+            "CREATE", "ALTER", "DROP", "RENAME", "TRUNCATE", "GRANT", "REVOKE", "ANALYZE",
+            "CHECK", "OPTIMIZE", "REPAIR", "FLUSH", "RESET", "CACHE", "LOAD", "INSTALL",
+            "UNINSTALL", "START", "STOP", "CHANGE", "LOCK", "UNLOCK", "IMPORT",
+        }
+    )  # fmt: skip
+
+    split_sensitive_sql_modes = frozenset({"NO_BACKSLASH_ESCAPES", "ANSI_QUOTES"})
 
     begin_sql = "START TRANSACTION;"
 

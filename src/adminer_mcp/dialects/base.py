@@ -72,6 +72,13 @@ class Dialect(ABC):
     """Leading keywords that both tools always reject, with the reason."""
 
     rejected_patterns: ClassVar[tuple[tuple[re.Pattern[str], str], ...]] = ()
+
+    implicit_commit_keywords: ClassVar[frozenset[str]] = frozenset()
+    """Leading keywords that commit an open transaction implicitly (MySQL DDL and others)."""
+
+    split_sensitive_sql_modes: ClassVar[frozenset[str]] = frozenset()
+    """sql_mode flags under which SQL with a backslash splits differently in Adminer and in
+    the classifier, so it is rejected (ADR-0015)."""
     """Patterns anywhere in the SQL that both tools always reject, with the reason."""
 
     transactional_engines: ClassVar[frozenset[str]] = frozenset()

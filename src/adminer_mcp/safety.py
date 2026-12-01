@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -72,6 +73,12 @@ _MYSQL_SET_WORDS = {
     "RESOURCE": Category.UNKNOWN,
     "STATEMENT": Category.UNKNOWN,
 }
+# Character sets in which a backslash cannot be the second byte of a character. Others (gbk,
+# big5, sjis, cp932, gb18030) would let a backslash stop escaping a quote (RFC-0002).
+_SAFE_CHARSETS = {"utf8", "utf8mb3", "utf8mb4", "latin1", "ascii", "binary"}
+_CHARSET_WORDS = {"NAMES", "CHARACTER", "CHARSET"}
+_NUMBER_PREFIX = re.compile(r"^\s*[+-]?(?:\d+\.?\d*|\.\d+)")
+_AUTOCOMMIT_OFF = re.compile(r"autocommit\s*:?=\s*['\"]?(?:0|off|false)\b", re.IGNORECASE)
 _MYSQL_SET_VARIABLES = {
     "autocommit": (Category.TRANSACTION, "autocommit commits an open transaction"),
     "sql_mode": (Category.UNKNOWN, "sql_mode changes how the following SQL is parsed"),
@@ -138,10 +145,19 @@ def _function_names(tree: exp.Expr) -> set[str]:
 
 def _is_constant_true(condition: exp.Expr) -> bool:
     simplified = simplify(condition.copy())
+    if isinstance(simplified, exp.Neg) and isinstance(simplified.this, exp.Literal):
+        simplified = simplified.this  # -1 is as true as 1
     if isinstance(simplified, exp.Boolean):
         return bool(simplified.this)
     if isinstance(simplified, exp.Literal) and simplified.is_number:
         return float(simplified.this) != 0
+    if isinstance(simplified, exp.Literal) and simplified.is_string:
+        # MySQL converts '1abc' to 1; PostgreSQL reads 't', 'yes', 'on' as true.
+        text = str(simplified.this)
+        number = _NUMBER_PREFIX.match(text)
+        if number:
+            return float(number.group(0)) != 0
+        return text.strip().lower() in ("t", "true", "y", "yes", "on")
     return False
 
 
@@ -251,6 +267,15 @@ def _classify_mysql_assignment(
     upper = name.upper()
     if scope in _MYSQL_SERVER_SCOPES:
         return Category.UNKNOWN, f"SET {scope} changes a server-wide setting", set()
+    if upper in _CHARSET_WORDS or name.lower().startswith("character_set_"):
+        values = [t.text.lower() for t in tokens[rest:] if t.text not in ("=", ":=", "SET")]
+        if not values or values[0] not in _SAFE_CHARSETS:
+            return (
+                Category.UNKNOWN,
+                "a character set other than utf8mb4, latin1 or ascii can change how strings end",
+                set(),
+            )
+        return Category.SESSION, f"SET {upper}", set()
     if upper in _MYSQL_SET_WORDS:
         return _MYSQL_SET_WORDS[upper], f"SET {upper}", set()
     if name.lower() in dialect.guarded_settings:
@@ -414,7 +439,19 @@ def _classify_one(
             index, text, Category.UNKNOWN, keyword, note="COPY TO writes outside the database"
         )
     if keyword in _PLAIN_READ_KEYWORDS:
-        return ClassifiedStatement(index, text, Category.READ, keyword)
+        statement = ClassifiedStatement(index, text, Category.READ, keyword)
+        where = next((t for t in tokens if t.token_type == TokenType.WHERE), None)
+        if where is not None:
+            # MySQL: SHOW … WHERE <expression> can call functions.
+            tree = _parse(
+                "SELECT 1 FROM t WHERE " + sql[where.end + 1 : tokens[-1].end + 1], dialect
+            )
+            if tree is None:
+                statement.category = Category.UNKNOWN
+                statement.note = "the WHERE of SHOW could not be parsed"
+            else:
+                statement.functions = _function_names(tree)
+        return statement
 
     if keyword in _READ_KEYWORDS or keyword in _DML_KEYWORDS or keyword in dialect.dml_keywords:
         upper_words = {token.text.upper() for token in tokens}
@@ -596,17 +633,47 @@ def check_execute(
     mode = ExecuteMode.DRY_RUN if dry_run else ExecuteMode.ATOMIC if atomic else ExecuteMode.NONE
     if mode == ExecuteMode.NONE and Category.TRANSACTION in classification.categories():
         mode = ExecuteMode.EXPLICIT
-        open_transaction = False
-        for statement in statements:
-            if statement.category != Category.TRANSACTION:
-                continue
-            if statement.keyword in _TRANSACTION_START:
-                open_transaction = True
-            elif statement.keyword in _TRANSACTION_END:
-                open_transaction = False
-        if open_transaction:
+        if transaction_open_at_end(statements, dialect):
             warnings.append(
                 "The SQL starts a transaction without COMMIT. Adminer rolls it back at the end of"
                 " the request, so its changes will not be saved."
             )
     return ExecutePlan(mode=mode, warnings=warnings)
+
+
+def transaction_open_at_end(
+    statements: list[ClassifiedStatement], dialect: Dialect, failed: int | None = None
+) -> bool:
+    """Whether a transaction is still open after the statements that ran (ADR-0017).
+
+    Statements from `failed` on did not run (error_stops). `BEGIN`/`START TRANSACTION` open a
+    transaction, `COMMIT`/`ROLLBACK` close it, and the dialect's implicit-commit statements
+    close it too. With `SET autocommit = 0` (MySQL), every statement after a commit opens a
+    new transaction; `SET autocommit = 1` commits.
+    """
+    open_transaction = False
+    autocommit_off = False
+    for statement in statements:
+        if failed is not None and statement.index >= failed:
+            break
+        word = statement.keyword.split()[0] if statement.keyword else ""
+        words = statement.sql.upper().split()
+        ended = False
+        if statement.category == Category.TRANSACTION and word in _TRANSACTION_START:
+            open_transaction = True
+            continue
+        if statement.category == Category.TRANSACTION and word in _TRANSACTION_END:
+            if not (word == "ROLLBACK" and "TO" in words[1:3]):  # ROLLBACK TO SAVEPOINT
+                open_transaction, ended = False, True
+        elif word == "SET" and statement.category == Category.TRANSACTION:
+            autocommit_off = bool(_AUTOCOMMIT_OFF.search(statement.sql))
+            ended = True  # the next statement opens the transaction, not this one
+            if not autocommit_off:
+                open_transaction = False
+        elif word in dialect.implicit_commit_keywords and not (
+            word == "ANALYZE" and statement.category != Category.DDL  # MariaDB ANALYZE SELECT
+        ):
+            open_transaction, ended = False, True
+        if autocommit_off and not ended:
+            open_transaction = True
+    return open_transaction

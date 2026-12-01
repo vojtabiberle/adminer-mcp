@@ -29,7 +29,7 @@ Categories:
 
 `CALL` and `DO` are in `ddl` because they run arbitrary code. `EXECUTE` is `unknown` because a prepared statement can do anything.
 
-Always rejected, in both tools: the psql meta-command `\connect` (use the `database` parameter) and `DELIMITER`; for MySQL also `USE` and any SQL that contains an executable comment `/*! … */` or `/*M! … */` (Adminer runs it, but the classifier cannot see it).
+Always rejected, in both tools: the psql meta-command `\connect` (use the `database` parameter) and `DELIMITER`; for MySQL also `USE`, any SQL that contains an executable comment `/*! … */` or `/*M! … */` (Adminer runs it, but the classifier cannot see it), and `--` followed by a tab or another control character (MySQL reads it as a comment, Adminer does not, so they would split the SQL differently).
 
 The rules that differ per driver are data on the dialect (`dialects/*.py`); the logic is the same.
 
@@ -42,6 +42,7 @@ The rules that differ per driver are data on the dialect (`dialects/*.py`); the 
 | `EXPLAIN [FORMAT=…] [EXTENDED] [PARTITIONS] <statement>` | `read`; with `ANALYZE` the category of the statement | |
 | MariaDB `ANALYZE [FORMAT=…] <statement>` | the category of the statement | it runs the statement; `ANALYZE TABLE` stays `ddl` |
 | `HELP` | `read` | |
+| `SHOW … WHERE <expression>` | `read`, with the functions of the expression checked | |
 | `LOCK TABLES`, `UNLOCK TABLES`, `XA …`, `SET autocommit` | `transaction` | they commit an open transaction implicitly |
 | `RESET …` | `unknown` | a server command (`RESET MASTER`, `RESET PERSIST`), not a setting reset |
 | `SELECT … INTO OUTFILE/DUMPFILE` | `unknown` | writes a file on the database server |
@@ -52,7 +53,9 @@ The rules that differ per driver are data on the dialect (`dialects/*.py`); the 
 
 | Assignment | Category |
 |---|---|
-| `@var = …`, `NAMES`, `CHARACTER SET`, `CHARSET`, other session variables | `session` |
+| `@var = …`, other session variables | `session` |
+| `NAMES`, `CHARACTER SET`, `CHARSET`, `character_set_*` with `utf8`, `utf8mb3`, `utf8mb4`, `latin1`, `ascii` or `binary` | `session` |
+| the same with any other character set | `unknown`: in `gbk`, `big5`, `sjis`, `cp932` or `gb18030` a backslash can be the second byte of a character, so it stops escaping a quote and the server would run SQL that the classifier did not see |
 | scope `GLOBAL`, `PERSIST`, `PERSIST_ONLY`, `@@global.…`, `@@persist.…` | `unknown` (a server-wide change) |
 | `transaction_read_only`, `tx_read_only` in any form (`SESSION`, `LOCAL`, `@@`, `@@session.`), `TRANSACTION …`, `ROLE` | `session_privileged` |
 | `autocommit` | `transaction` |
@@ -87,7 +90,7 @@ The rules that differ per driver are data on the dialect (`dialects/*.py`); the 
   - `dry_run` keeps all other rules, including the WHERE guard: a full-table dry run still locks and processes the whole table.
 - Without `atomic`/`dry_run`, a `BEGIN` without a later `COMMIT`/`ROLLBACK` is allowed, but the result warns that Adminer will roll the transaction back ([ADR-0012](adr/0012-report-adminer-rollback.md)).
 
-Tautology detection is best effort. `WHERE id = id` or `WHERE id IS NULL OR id IS NOT NULL` may not be detected. The goal is to catch the most common mistake (a forgotten WHERE), not to prove that the condition restricts something.
+Tautology detection is best effort. Constants that the databases read as true are detected (`1`, `-1`, `TRUE`, `'1'`, `'2abc'` in MySQL, `'yes'` in PostgreSQL), but `WHERE id = id` or `WHERE id IS NULL OR id IS NOT NULL` may not be. The goal is to catch the most common mistake (a forgotten WHERE), not to prove that the condition restricts something.
 
 ## Statement splitting must match Adminer
 
@@ -96,7 +99,8 @@ The classifier splits SQL with sqlglot; Adminer uses its own parser (see [admine
 - `query` rejects SQL that sqlglot cannot parse (category `unknown`).
 - `DELIMITER` and `\connect` are always rejected; `COPY` is never a read, so `query` rejects it.
 - After execution, the number of statements from the classifier is compared with the number of `pre[id^=sql-]` blocks in the response. A difference is returned as a warning and logged. For `query`, it signals a classifier bug that must be fixed.
-- MySQL: executable comments (`/*! … */`) are rejected, because Adminer runs them and sqlglot drops them. With the server `sql_mode` `NO_BACKSLASH_ESCAPES`, Adminer splits strings with backslashes differently from sqlglot, so SQL with a backslash is rejected on such servers (the MCP server reads `sql_mode` once per session, ADR-0015). `SET sql_mode` is `unknown` for the same reason.
+- MySQL: executable comments (`/*! … */`) are rejected, because Adminer runs them and sqlglot drops them. With the server `sql_mode` `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES` (also part of `ANSI` and other combined modes), Adminer or the server read strings with backslashes differently from sqlglot, so SQL with a backslash is rejected on such servers (the MCP server reads `sql_mode` once per session, ADR-0015). `SET sql_mode` is `unknown` for the same reason.
+- If a statement that is not `CALL` returns several results, the server ran SQL that the classifier did not see as a statement; the result gets a warning and the event is logged.
 
 ## What the MCP server does not do
 
