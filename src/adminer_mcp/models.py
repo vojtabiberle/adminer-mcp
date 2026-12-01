@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -71,3 +72,14 @@ class SqlPage:
     statements: list[Statement] = field(default_factory=list)
     adminer_rolled_back: bool = False
     """Adminer printed `ROLLBACK -- Adminer`: an unfinished transaction was rolled back."""
+
+
+@dataclass(frozen=True)
+class ServerInfo:
+    """The result of `dialect.sql_server_info()`, cached per login session (ADR-0015)."""
+
+    database: str | None
+    user: str | None
+    version: str
+    sql_mode: str | None
+    flavor: Literal["postgres", "mysql", "mariadb"]

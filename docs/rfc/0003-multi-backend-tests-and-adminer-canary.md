@@ -1,6 +1,6 @@
 # RFC-0003: Integration tests across drivers and an Adminer release canary
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author:** Vojtěch Biberle
 - **Date:** 2026-12-01
 - **Follows:** PRD-0002 (R11–R14, R16)
@@ -121,3 +121,11 @@ GitHub disables scheduled workflows after 60 days without activity in the reposi
 ## Open questions
 
 None. Resolved in PRD-0002 ("Decisions").
+
+## Implementation notes
+
+- The version list in `.github/test-matrix.json` follows the rule of ADR-0019 as of 2026-12-01 (endoflife.date): PostgreSQL 14–19, MySQL 8.0, 8.4 and 9.7, MariaDB 10.6, 10.11, 11.4, 11.8 and 12.3. The initial list in this RFC missed MySQL 9.7 LTS (released 2026-04-21), MariaDB 12.3 LTS (2026-05-28) and PostgreSQL 19 (2026-11-19). CI therefore has 17 integration jobs and the canary 28.
+- The default images of `docker/compose.yml` stay PostgreSQL 17, MySQL 8.4 and MariaDB 11.8; the fixtures are recorded from them.
+- The matrix found one difference already: MySQL 9.7 with `enforce_gtid_consistency` (see RFC-0002, implementation notes).
+- `tests/fixtures/structure.py` writes the markup skeleton for the canary diff.
+- The tests import helpers as `tests.…` (pytest `pythonpath = ["."]`).

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from adminer_mcp.dialects.base import Dialect
+from adminer_mcp.dialects.base import Dialect, Flavor
 
 _SYSTEM_SCHEMAS = "n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'"
 
@@ -61,6 +61,9 @@ class PostgresDialect(Dialect):
     def read_only_prelude(self) -> str:
         return "SET default_transaction_read_only = on;"
 
+    def sql_server_info(self) -> str:
+        return "SELECT current_database(), current_user, version(), NULL"
+
     def sql_list_databases(self) -> str:
         return "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname"
 
@@ -73,7 +76,7 @@ class PostgresDialect(Dialect):
             f"SELECT n.nspname AS schema, c.relname AS name, {_RELKIND} AS type,"
             " CASE WHEN c.relkind IN ('r', 'm', 'p') AND c.reltuples >= 0"
             " THEN c.reltuples::bigint END AS estimated_rows,"
-            " obj_description(c.oid, 'pg_class') AS comment"
+            " obj_description(c.oid, 'pg_class') AS comment, NULL AS engine"
             " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             f" WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p') AND {_SYSTEM_SCHEMAS}{schema_filter}"
             " ORDER BY n.nspname, c.relname"
@@ -89,11 +92,11 @@ class PostgresDialect(Dialect):
         oid = self._regclass(table, schema)
         return [
             f"SELECT n.nspname AS schema, c.relname AS name, {_RELKIND} AS type,"
-            " obj_description(c.oid, 'pg_class') AS comment"
+            " obj_description(c.oid, 'pg_class') AS comment, NULL AS engine"
             f" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = {oid}",
             "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,"
             " NOT a.attnotnull AS nullable, pg_get_expr(d.adbin, d.adrelid) AS default,"
-            " col_description(a.attrelid, a.attnum) AS comment"
+            " col_description(a.attrelid, a.attnum) AS comment, NULL AS extra"
             " FROM pg_attribute a LEFT JOIN pg_attrdef d"
             " ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
             f" WHERE a.attrelid = {oid} AND a.attnum > 0 AND NOT a.attisdropped"
@@ -119,5 +122,5 @@ class PostgresDialect(Dialect):
             f" WHERE con.contype = 'f' AND con.conrelid = {oid} ORDER BY con.conname",
         ]
 
-    def sql_explain(self, sql: str, analyze: bool) -> str:
+    def sql_explain(self, sql: str, analyze: bool, flavor: Flavor | None = None) -> str:
         return f"EXPLAIN (ANALYZE, BUFFERS) {sql}" if analyze else f"EXPLAIN {sql}"

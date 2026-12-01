@@ -10,11 +10,11 @@ Reference documents describe the target state of the system and are kept up to d
 | Document | Content |
 |---|---|
 | [architecture.md](architecture.md) | Components, request flow, code layout, error states |
-| [adminer-protocol.md](adminer-protocol.md) | The Adminer 6.3.1 HTTP interface as the MCP server uses it (derived from the source code) |
+| [adminer-protocol.md](adminer-protocol.md) | The Adminer 6.3.1 HTTP interface as the MCP server uses it, for PostgreSQL and MySQL/MariaDB (derived from the source code) |
 | [configuration.md](configuration.md) | Profiles, passwords (env/keyring), registration in an MCP client |
 | [tools.md](tools.md) | MCP tool contract (inputs, outputs, errors) |
 | [sql-safety.md](sql-safety.md) | SQL classification, write protection, UPDATE/DELETE without WHERE |
-| [development.md](development.md) | Local development, tests, test environment with Adminer in Docker |
+| [development.md](development.md) | Local development, tests, test environment with Adminer in Docker, version matrix, Adminer canary |
 
 Requirements and decisions:
 
@@ -67,5 +67,5 @@ Rules:
 | RFC | Title | Status |
 |---|---|---|
 | [0001](rfc/0001-transactions-within-one-request.md) | Transactions within one request (ADR-0012 to ADR-0014) | Implemented |
-| [0002](rfc/0002-mysql-mariadb-dialect.md) | MySQL and MariaDB dialect (ADR-0015 to ADR-0018) | Accepted |
-| [0003](rfc/0003-multi-backend-tests-and-adminer-canary.md) | Integration tests across drivers and an Adminer release canary (ADR-0019) | Accepted |
+| [0002](rfc/0002-mysql-mariadb-dialect.md) | MySQL and MariaDB dialect (ADR-0015 to ADR-0018) | Implemented |
+| [0003](rfc/0003-multi-backend-tests-and-adminer-canary.md) | Integration tests across drivers and an Adminer release canary (ADR-0019) | Implemented |

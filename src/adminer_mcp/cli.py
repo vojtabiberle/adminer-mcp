@@ -91,20 +91,16 @@ async def _check(profile_name: str | None) -> int:
     config = load_config()
     service = AdminerService(config)
     try:
-        result = await service.query(
-            "SELECT current_database(), current_user, version()", profile_name, None, None, 1
-        )
-        reconnect_info = service.list_profiles()
+        info = await service.server_info(profile_name)
     finally:
         await service.shutdown()
-    [statement] = result["statements"]
-    database, user, version = statement["rows"][0]
-    profile = next(p for p in reconnect_info if p["name"] == result["profile"])
-    print(f"Profile:  {result['profile']}")
-    print(f"Adminer:  {profile['adminer_version']}")
-    print(f"Database: {database} (user {user})")
-    print(f"Server:   {version}")
-    for warning in result["warnings"]:
+    print(f"Profile:  {info['profile']}")
+    print(f"Adminer:  {info['adminer_version']}")
+    print(f"Database: {info['database']} (user {info['user']})")
+    print(f"Server:   {info['version']}")
+    if info["sql_mode"] is not None:
+        print(f"sql_mode: {info['sql_mode']}")
+    for warning in info["warnings"]:
         print(f"Warning:  {warning}")
     return 0
 

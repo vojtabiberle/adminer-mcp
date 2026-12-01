@@ -1,6 +1,6 @@
 # PRD-0002: MySQL and MariaDB support
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author:** Vojtěch Biberle
 - **Date:** 2026-12-01
 - **Related:** RFC-0002, RFC-0003, ADR-0009, ADR-0015 to ADR-0019
@@ -73,3 +73,12 @@ Resolved on 2026-12-01:
 2. ADR-0016: option B, check the engine before the run.
 3. ADR-0019: a canary failure opens or updates a GitHub issue.
 4. The test matrix includes older LTS lines of all three servers, PostgreSQL included. CI gets bigger, and stability is worth it (R11, ADR-0019).
+
+## Implementation status
+
+Implemented on branch `vb/razorbill` (2026-12-01), with RFC-0002 and RFC-0003.
+
+- R1–R14, R16: implemented and covered by unit and integration tests. The integration tests pass for PostgreSQL 14–19, MySQL 8.0, 8.4 and 9.7, and MariaDB 10.6, 10.11, 11.4, 11.8 and 12.3, each with the native extension and with PDO (checked locally; CI runs the same matrix).
+- R15 (Could): implemented (`engine` in `list_tables` and `describe_table`).
+- The version matrix follows the rule of ADR-0019. Applied on 2026-12-01, it also contains MySQL 9.7 LTS, MariaDB 12.3 LTS and PostgreSQL 19, which the first list in R11 missed.
+- Not covered by automated tests: a server with `sql_mode` `NO_BACKSLASH_ESCAPES`, and the canary workflow itself (it needs GitHub; run it by hand after the merge).

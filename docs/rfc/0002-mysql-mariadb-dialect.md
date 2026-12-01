@@ -1,6 +1,6 @@
 # RFC-0002: MySQL and MariaDB dialect
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author:** Vojtěch Biberle
 - **Date:** 2026-12-01
 - **Follows:** PRD-0002
@@ -225,3 +225,15 @@ Steps 1 and 2 do not enable MySQL. `get_dialect("server")` keeps failing until s
 ## Open questions
 
 None. Resolved in PRD-0002 ("Decisions").
+
+## Implementation notes
+
+Differences from the proposal, found during implementation (2026-12-01):
+
+- **Several results of one statement** (`CALL`): the parser keeps the error if there is one, else the **first** result set, else the last outcome, and counts the rest in `dropped_results`. Keeping the last outcome, as proposed, would return only the final "Query executed OK" of a `CALL`. With PDO_MySQL, Adminer cannot run such a `CALL` at all ("pending result sets").
+- **PDO findings confirmed** (P1–P3): PDO_MySQL prints `ROLLBACK -- Adminer`; `columns[].table` is `null`; `TEXT` is reported as `blob`. PDO_PgSQL also has no `columns[].table` and prints no notices.
+- **Triggers in the engine check** (ADR-0016): MySQL shows a trigger in `information_schema.triggers` only to users with the `TRIGGER` privilege, so the warning before the run depends on it. The check after a `dry_run` (warning 1196) does not.
+- **MySQL 9.7** (Docker image) runs with `enforce_gtid_consistency`, which refuses a transaction that changes both InnoDB and MyISAM tables. A `dry_run` through such a trigger then fails with an error and saves nothing, instead of `rollback_incomplete`.
+- `REPLACE` is not parsed by sqlglot (`mysql`); the classifier parses it as `INSERT` with the same syntax.
+- The engine check uses `WHERE (schema, table) OR …` on `information_schema.tables` instead of a join with a derived table of literals, to avoid collation conflicts.
+- `atomic` and `dry_run` start with `START TRANSACTION;` on MySQL (`BEGIN` works too, but `START TRANSACTION` cannot be read as a compound-statement `BEGIN`).

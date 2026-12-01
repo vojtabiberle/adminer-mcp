@@ -22,7 +22,7 @@ from adminer_mcp.errors import (
     ProtocolError,
     SessionError,
 )
-from adminer_mcp.models import SqlPage
+from adminer_mcp.models import ServerInfo, SqlPage
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,8 @@ class AdminerClient:
         self.state = State.NOT_CONNECTED
         self.version: str | None = None
         self.version_warning: str | None = None
+        self.server_info: ServerInfo | None = None
+        """Filled lazily by the service; dropped on every new login (ADR-0015)."""
         self._password_resolver = password_resolver
         self._token: str | None = None
         self._auth_error: AuthError | None = None
@@ -146,6 +148,7 @@ class AdminerClient:
         password = self._password_resolver(self.profile)
         self._reset_cookies()
         self.state = State.NOT_CONNECTED
+        self.server_info = None
 
         page = await self._request("GET")
         token = parser.extract_token(page.text)

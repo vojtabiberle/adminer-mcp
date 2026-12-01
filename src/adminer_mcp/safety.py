@@ -22,6 +22,8 @@ from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.simplify import simplify
 from sqlglot.tokenizer_core import Token, TokenType
 
+from adminer_mcp.categories import Category as Category  # re-exported
+from adminer_mcp.categories import strictest
 from adminer_mcp.dialects.base import Dialect
 from adminer_mcp.errors import PolicyError
 
@@ -29,21 +31,11 @@ from adminer_mcp.errors import PolicyError
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 
-class Category(StrEnum):
-    READ = "read"
-    SESSION = "session"
-    SESSION_PRIVILEGED = "session_privileged"
-    LOCK = "lock"
-    TRANSACTION = "transaction"
-    DML = "dml"
-    DDL = "ddl"
-    UNKNOWN = "unknown"
-
-
 READ_CATEGORIES = frozenset({Category.READ, Category.SESSION})
 DDL_CATEGORIES = frozenset({Category.DDL, Category.UNKNOWN})
 
-_READ_KEYWORDS = {"SELECT", "WITH", "VALUES", "TABLE", "SHOW"}
+_READ_KEYWORDS = {"SELECT", "WITH", "VALUES", "TABLE"}
+_PLAIN_READ_KEYWORDS = {"SHOW"}  # reads that sqlglot does not parse
 _DML_KEYWORDS = {"INSERT", "UPDATE", "DELETE", "MERGE"}
 _TRANSACTION_KEYWORDS = {
     "BEGIN",
@@ -61,9 +53,29 @@ _DDL_KEYWORDS = {
     "CREATE", "ALTER", "DROP", "TRUNCATE", "COMMENT", "GRANT", "REVOKE", "REINDEX", "CLUSTER",
     "VACUUM", "ANALYZE", "ANALYSE", "REFRESH", "CALL", "DO", "SECURITY", "IMPORT", "REASSIGN",
 }  # fmt: skip
-_EXPLAIN_OPTIONS = {"ANALYZE", "ANALYSE", "VERBOSE"}
-# Statements that Adminer handles in its own way; the agent must use the tool parameters.
-_REJECTED_ALWAYS = {"DELIMITER": "DELIMITER is not supported."}
+# MariaDB: ANALYZE followed by one of these runs the statement; otherwise it is ANALYZE TABLE.
+_ANALYZE_TABLE_WORDS = {"TABLE", "TABLES", "NO_WRITE_TO_BINLOG", "LOCAL"}
+_FILE_WORDS = {"OUTFILE", "DUMPFILE"}
+_IDENTIFIER_TOKENS = {TokenType.VAR, TokenType.IDENTIFIER}
+
+# MySQL SET (RFC-0002): scopes and special first words of an assignment.
+_MYSQL_SCOPES = {"GLOBAL", "SESSION", "LOCAL", "PERSIST", "PERSIST_ONLY"}
+_MYSQL_SERVER_SCOPES = {"GLOBAL", "PERSIST", "PERSIST_ONLY"}
+_MYSQL_SET_WORDS = {
+    "NAMES": Category.SESSION,
+    "CHARACTER": Category.SESSION,
+    "CHARSET": Category.SESSION,
+    "TRANSACTION": Category.SESSION_PRIVILEGED,
+    "ROLE": Category.SESSION_PRIVILEGED,
+    "PASSWORD": Category.UNKNOWN,
+    "DEFAULT": Category.UNKNOWN,
+    "RESOURCE": Category.UNKNOWN,
+    "STATEMENT": Category.UNKNOWN,
+}
+_MYSQL_SET_VARIABLES = {
+    "autocommit": (Category.TRANSACTION, "autocommit commits an open transaction"),
+    "sql_mode": (Category.UNKNOWN, "sql_mode changes how the following SQL is parsed"),
+}
 
 
 @dataclass
@@ -78,12 +90,18 @@ class ClassifiedStatement:
     functions: set[str] = field(default_factory=set)
     note: str | None = None
     """Why the statement got its category, when it is not obvious."""
+    rejected: bool = False
+    """Both tools always reject the statement (`note` says why)."""
+    targets: list[tuple[str | None, str]] = field(default_factory=list)
+    """Tables that the statement writes, as (database or schema, table) (ADR-0016)."""
 
 
 @dataclass
 class Classification:
     statements: list[ClassifiedStatement]
     parse_error: str | None = None
+    rejections: list[str] = field(default_factory=list)
+    """Reasons to reject the whole SQL, from `dialect.rejected_patterns`."""
 
     def categories(self) -> set[Category]:
         return {statement.category for statement in self.statements}
@@ -137,6 +155,29 @@ def _unrestricted_tables(tree: exp.Expr) -> list[str]:
     return tables
 
 
+def _write_targets(tree: exp.Expr) -> list[tuple[str | None, str]]:
+    """Tables that INSERT/UPDATE/DELETE write. Multi-table forms count every table (safe side)."""
+    tables: list[exp.Table] = []
+    for node in tree.find_all(exp.Insert, exp.Update, exp.Delete):
+        this = node.this
+        if isinstance(node, exp.Delete) and node.args.get("tables"):
+            by_alias = {table.alias_or_name.lower(): table for table in node.find_all(exp.Table)}
+            for table in node.args["tables"]:
+                tables.append(by_alias.get(table.name.lower(), table))
+        elif isinstance(node, exp.Update) and this is not None:
+            tables.extend(this.find_all(exp.Table))
+        else:
+            target = this.this if isinstance(this, exp.Schema) else this
+            if isinstance(target, exp.Table):
+                tables.append(target)
+    found: list[tuple[str | None, str]] = []
+    for table in tables:
+        key = (table.db or None, table.name)
+        if key not in found:
+            found.append(key)
+    return found
+
+
 def _has_dml(tree: exp.Expr) -> bool:
     return any(True for _ in tree.find_all(exp.Insert, exp.Update, exp.Delete, exp.Merge))
 
@@ -168,22 +209,99 @@ def _classify_set(tokens: list[Token], keyword: str, dialect: Dialect) -> tuple[
     return Category.SESSION, f"SET {name}"
 
 
+def _split_assignments(tokens: list[Token]) -> list[list[Token]]:
+    """Split the tokens after SET at commas outside parentheses."""
+    parts: list[list[Token]] = [[]]
+    depth = 0
+    for token in tokens:
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+        elif token.token_type == TokenType.COMMA and depth == 0:
+            parts.append([])
+            continue
+        parts[-1].append(token)
+    return [part for part in parts if part]
+
+
+def _classify_mysql_assignment(
+    tokens: list[Token], sql: str, dialect: Dialect
+) -> tuple[Category, str, set[str]]:
+    """One assignment of a MySQL SET: category, note, called functions."""
+    words = [token.text.upper() for token in tokens]
+    scope = "SESSION"
+    if words[0] == "@" and len(words) > 1:
+        name = f"@{tokens[1].text}"
+        rest = 2
+    elif words[0] == "@@":
+        if len(words) > 3 and words[2] == ".":
+            scope, name, rest = words[1], tokens[3].text, 4
+        else:
+            name, rest = (tokens[1].text if len(tokens) > 1 else ""), 2
+    elif words[0] in _MYSQL_SCOPES and len(words) > 1:
+        scope = words[0]
+        if scope in _MYSQL_SERVER_SCOPES:
+            return Category.UNKNOWN, f"SET {scope} changes a server-wide setting", set()
+        if words[1] == "@@" or words[1] == "TRANSACTION":
+            return _classify_mysql_assignment(tokens[1:], sql, dialect)
+        name, rest = tokens[1].text, 2
+    else:
+        name, rest = tokens[0].text, 1
+    upper = name.upper()
+    if scope in _MYSQL_SERVER_SCOPES:
+        return Category.UNKNOWN, f"SET {scope} changes a server-wide setting", set()
+    if upper in _MYSQL_SET_WORDS:
+        return _MYSQL_SET_WORDS[upper], f"SET {upper}", set()
+    if name.lower() in dialect.guarded_settings:
+        return Category.SESSION_PRIVILEGED, f"SET {name.lower()}", set()
+    if name.lower() in _MYSQL_SET_VARIABLES:
+        category, note = _MYSQL_SET_VARIABLES[name.lower()]
+        return category, note, set()
+    # The value: one token cannot call a function; anything longer is parsed.
+    value = tokens[rest + 1 :] if len(tokens) > rest and words[rest] in ("=", ":=") else []
+    if len(value) <= 1:
+        return Category.SESSION, f"SET {name}", set()
+    tree = _parse("SELECT " + sql[value[0].start : value[-1].end + 1], dialect)
+    if tree is None:
+        return Category.UNKNOWN, f"SET {name}: the value could not be parsed", set()
+    return Category.SESSION, f"SET {name}", _function_names(tree)
+
+
+def _classify_mysql_set(
+    index: int, text: str, tokens: list[Token], sql: str, dialect: Dialect
+) -> ClassifiedStatement:
+    """MySQL SET: every assignment counts, the strictest category wins (RFC-0002)."""
+    assignments = _split_assignments(tokens[1:])
+    if not assignments:
+        return ClassifiedStatement(index, text, Category.UNKNOWN, "SET", note="empty SET")
+    results = [_classify_mysql_assignment(part, sql, dialect) for part in assignments]
+    category = strictest([category for category, _, _ in results])
+    note = next(note for result_category, note, _ in results if result_category == category)
+    functions = set().union(*(functions for _, _, functions in results))
+    return ClassifiedStatement(index, text, category, "SET", functions=functions, note=note)
+
+
 def _tokenize(sql: str, dialect: Dialect) -> list[Token]:
     return sqlglot.Dialect.get_or_raise(dialect.sqlglot_dialect).tokenize(sql)
 
 
-def _classify_explain(index: int, text: str, dialect: Dialect) -> ClassifiedStatement:
-    """EXPLAIN reads, but EXPLAIN ANALYZE runs the inner statement, so it gets its category."""
-    # The tokenizer returns the rest of a COMMAND statement as one string: tokenize it again.
-    rest = text[len("EXPLAIN") :]
+def _classify_explain(
+    index: int, text: str, keyword: str, dialect: Dialect, *, analyze: bool = False
+) -> ClassifiedStatement:
+    """EXPLAIN reads, but EXPLAIN ANALYZE runs the inner statement, so it gets its category.
+
+    `analyze=True` is MariaDB `ANALYZE <statement>`, which always runs the statement.
+    """
+    # The tokenizer may return the rest of a COMMAND statement as one string: tokenize it again.
+    rest = text[len(keyword) :]
     try:
         tokens = _tokenize(rest, dialect)
     except SqlglotError:
         return ClassifiedStatement(
-            index, text, Category.UNKNOWN, "EXPLAIN", note="the SQL could not be parsed"
+            index, text, Category.UNKNOWN, keyword, note="the SQL could not be parsed"
         )
     position = 0
-    analyze = False
     if position < len(tokens) and tokens[position].token_type == TokenType.L_PAREN:
         depth = 0
         for offset, token in enumerate(tokens[position:], start=position):
@@ -196,27 +314,52 @@ def _classify_explain(index: int, text: str, dialect: Dialect) -> ClassifiedStat
             if depth == 0:
                 position = offset + 1
                 break
-    while position < len(tokens) and tokens[position].text.upper() in _EXPLAIN_OPTIONS:
-        analyze = analyze or tokens[position].text.upper() in ("ANALYZE", "ANALYSE")
-        position += 1
+    while position < len(tokens):
+        word = tokens[position].text.upper()
+        if word in dialect.explain_options:
+            analyze = analyze or word in ("ANALYZE", "ANALYSE")
+            position += 1
+        elif (
+            word == "FORMAT"
+            and position + 2 < len(tokens)
+            and tokens[position + 1].token_type == TokenType.EQ
+        ):
+            position += 3  # MySQL FORMAT=JSON|TREE|TRADITIONAL
+        else:
+            break
     if position >= len(tokens):
-        return ClassifiedStatement(index, text, Category.UNKNOWN, "EXPLAIN", note="empty EXPLAIN")
+        return ClassifiedStatement(index, text, Category.UNKNOWN, keyword, note="empty EXPLAIN")
     inner = _classify_one(index, rest[tokens[position].start :], tokens[position:], dialect)
     if analyze:
         inner.sql = text
-        inner.keyword = "EXPLAIN"
-        inner.note = f"EXPLAIN ANALYZE runs the statement ({inner.category})"
+        inner.keyword = keyword
+        inner.note = f"{keyword} ANALYZE runs the statement ({inner.category})"
+        if keyword == "ANALYZE":
+            inner.note = f"ANALYZE runs the statement ({inner.category})"
         return inner
+    if (
+        inner.category == Category.UNKNOWN
+        and dialect.explain_table
+        and not inner.rejected
+        and tokens[position].token_type in _IDENTIFIER_TOKENS
+    ):
+        return ClassifiedStatement(
+            index, text, Category.READ, keyword, note="describes the columns of a table"
+        )
     category = Category.UNKNOWN if inner.category == Category.UNKNOWN else Category.READ
     return ClassifiedStatement(
-        index, text, category, "EXPLAIN", functions=inner.functions, note=inner.note
+        index, text, category, keyword, functions=inner.functions, note=inner.note
     )
 
 
 def _classify_one(
-    index: int, text: str, tokens: list[Token], dialect: Dialect
+    index: int, text: str, tokens: list[Token], dialect: Dialect, sql: str | None = None
 ) -> ClassifiedStatement:
+    """`sql` is the text that the token offsets refer to (default: `text` itself)."""
     keyword = tokens[0].text.upper()
+    first = keyword.split()[0] if keyword.split() else keyword
+    if sql is None:
+        sql = " " * tokens[0].start + text
 
     if tokens[0].token_type == TokenType.BACKSLASH:
         return ClassifiedStatement(
@@ -225,13 +368,30 @@ def _classify_one(
             Category.UNKNOWN,
             "\\",
             note="psql meta-command; use the database parameter",
+            rejected=True,
         )
-    if keyword in _REJECTED_ALWAYS:
+    if first in dialect.rejected_keywords:
         return ClassifiedStatement(
-            index, text, Category.UNKNOWN, keyword, note=_REJECTED_ALWAYS[keyword]
+            index,
+            text,
+            Category.UNKNOWN,
+            first,
+            note=dialect.rejected_keywords[first],
+            rejected=True,
         )
-    if keyword == "EXPLAIN":
-        return _classify_explain(index, text, dialect)
+    if first in dialect.explain_keywords:
+        return _classify_explain(index, text, tokens[0].text, dialect)
+    if (
+        first == "ANALYZE"
+        and dialect.analyze_runs_statement
+        and len(tokens) > 1
+        and tokens[1].text.upper() not in _ANALYZE_TABLE_WORDS
+    ):
+        return _classify_explain(index, text, tokens[0].text, dialect, analyze=True)
+    if first == "SET" and dialect.set_syntax == "mysql":
+        return _classify_mysql_set(index, text, tokens, sql, dialect)
+    if first in dialect.keyword_categories:
+        return ClassifiedStatement(index, text, dialect.keyword_categories[first], first)
     if keyword in ("SET", "RESET"):
         category, note = _classify_set(tokens, keyword, dialect)
         return ClassifiedStatement(index, text, category, keyword, note=note)
@@ -253,11 +413,22 @@ def _classify_one(
         return ClassifiedStatement(
             index, text, Category.UNKNOWN, keyword, note="COPY TO writes outside the database"
         )
+    if keyword in _PLAIN_READ_KEYWORDS:
+        return ClassifiedStatement(index, text, Category.READ, keyword)
 
-    if keyword in _READ_KEYWORDS or keyword in _DML_KEYWORDS:
-        if keyword == "SHOW":
-            return ClassifiedStatement(index, text, Category.READ, keyword)
-        tree = _parse(text, dialect)
+    if keyword in _READ_KEYWORDS or keyword in _DML_KEYWORDS or keyword in dialect.dml_keywords:
+        upper_words = {token.text.upper() for token in tokens}
+        if "INTO" in upper_words and _FILE_WORDS & upper_words:
+            return ClassifiedStatement(
+                index,
+                text,
+                Category.UNKNOWN,
+                keyword,
+                note="SELECT … INTO OUTFILE/DUMPFILE writes a file on the database server",
+            )
+        # MySQL REPLACE has the syntax of INSERT, which sqlglot parses.
+        parse_text = "INSERT" + text[len(keyword) :] if keyword in dialect.dml_keywords else text
+        tree = _parse(parse_text, dialect)
         if tree is None:
             return ClassifiedStatement(
                 index, text, Category.UNKNOWN, keyword, note="the SQL could not be parsed"
@@ -265,13 +436,15 @@ def _classify_one(
         statement = ClassifiedStatement(index, text, Category.READ, keyword)
         statement.functions = _function_names(tree)
         statement.full_table = _unrestricted_tables(tree)
-        if keyword in _DML_KEYWORDS or _has_dml(tree):
+        statement.targets = _write_targets(tree)
+        is_dml_keyword = keyword in _DML_KEYWORDS or keyword in dialect.dml_keywords
+        if is_dml_keyword or _has_dml(tree):
             statement.category = Category.DML
-            if keyword not in _DML_KEYWORDS:
+            if not is_dml_keyword:
                 statement.note = "data-modifying CTE"
         elif any(select.args.get("into") for select in tree.find_all(exp.Select)):
             statement.category = Category.DML
-            statement.note = "SELECT INTO creates a table"
+            statement.note = "SELECT … INTO writes its result into a table or variables"
         elif any(select.args.get("locks") for select in tree.find_all(exp.Select)):
             statement.category = Category.LOCK
             statement.note = "SELECT … FOR UPDATE/SHARE takes row locks"
@@ -281,15 +454,16 @@ def _classify_one(
 
 
 def classify(sql: str, dialect: Dialect) -> Classification:
+    rejections = [reason for pattern, reason in dialect.rejected_patterns if pattern.search(sql)]
     try:
         parts = _split(sql, dialect)
     except SqlglotError as error:
-        return Classification(statements=[], parse_error=str(error))
+        return Classification(statements=[], parse_error=str(error), rejections=rejections)
     statements = [
-        _classify_one(index, text, tokens, dialect)
+        _classify_one(index, text, tokens, dialect, sql)
         for index, (text, tokens) in enumerate(parts, start=1)
     ]
-    return Classification(statements=statements)
+    return Classification(statements=statements, rejections=rejections)
 
 
 def _matches(name: str, patterns: tuple[str, ...]) -> bool:
@@ -304,8 +478,14 @@ def _describe(statement: ClassifiedStatement) -> str:
     return f"statement {statement.index} [{statement.category}{note}]: {text}"
 
 
+def _check_rejections(classification: Classification) -> None:
+    if classification.rejections:
+        raise PolicyError("Rejected: " + "; ".join(classification.rejections) + ".")
+
+
 def check_query(classification: Classification, dialect: Dialect) -> None:
     """Raise PolicyError unless every statement only reads (rules for the `query` tool)."""
+    _check_rejections(classification)
     if classification.parse_error:
         raise PolicyError(
             f"The SQL could not be split into statements: {classification.parse_error}"
@@ -360,6 +540,7 @@ def check_execute(
     """Raise PolicyError if `execute` must not run the SQL; return the mode and warnings."""
     if not allow_write:
         raise PolicyError(f"Profile {profile_name!r} is read only (allow_write = false).")
+    _check_rejections(classification)
     if classification.parse_error:
         raise PolicyError(
             f"The SQL could not be split into statements: {classification.parse_error}"
@@ -374,7 +555,7 @@ def check_execute(
 
     problems: list[str] = []
     for statement in statements:
-        if statement.keyword in ("\\", *_REJECTED_ALWAYS):
+        if statement.rejected:
             problems.append(_describe(statement))
         elif statement.category in DDL_CATEGORIES and not allow_ddl:
             problems.append(

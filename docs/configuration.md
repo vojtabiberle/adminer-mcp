@@ -45,6 +45,14 @@ allow_write = true
 [profiles.staging.basic_auth]           # optional, HTTP Basic auth in front of Adminer
 username = "team"
 password = { env = "ADMINER_STAGING_BASIC_PASSWORD" }
+
+[profiles.shop]                         # MySQL or MariaDB
+url = "https://admin.example.com/adminer.php"
+driver = "server"                       # or "mysql" / "mariadb"
+server = "db-shop.internal:3306"
+username = "shop_reader"
+password = { keyring = true }
+database = "shop"                       # recommended: list_tables needs a database for MySQL
 ```
 
 ### Profile fields
@@ -52,12 +60,12 @@ password = { env = "ADMINER_STAGING_BASIC_PASSWORD" }
 | Field | Required | Default | Description |
 |---|---|---|---|
 | `url` | yes | – | Adminer address without a query string |
-| `driver` | yes | – | Adminer driver id: `pgsql`, `server` (MySQL/MariaDB), `sqlite`, `mssql`, `oracle`, or a plugin driver. Case-insensitive aliases: `mysql`/`mariadb` → `server`, `postgres`/`postgresql` → `pgsql`. The MVP supports only `pgsql`; others pass validation but the tools return "driver … is not supported yet" |
+| `driver` | yes | – | Adminer driver id: `pgsql`, `server` (MySQL/MariaDB), `sqlite`, `mssql`, `oracle`, or a plugin driver. Case-insensitive aliases: `mysql`/`mariadb` → `server`, `postgres`/`postgresql` → `pgsql`. Supported: `pgsql` and `server` (MySQL and MariaDB; the flavor is detected from the server, ADR-0015). Others pass validation but the tools return "driver … is not supported yet" |
 | `server` | yes* | `""` | `host[:port]`. Empty only for drivers where Adminer allows it (SQLite) |
 | `username` | yes | – | Database user |
 | `password` | yes | – | `{ env = "NAME" }`, `{ keyring = true }` (account = profile name) or `{ keyring = "other-account" }`. Plain-text passwords are not supported |
 | `database` | no | none | Default database. Tools can override it with the `database` parameter |
-| `schema` | no | none | Default schema (`ns`). Applies only together with a database |
+| `schema` | no | none | Default schema (`ns`). Applies only together with a database, and only for PostgreSQL (MySQL has no schemas) |
 | `allow_write` | no | `false` | Enables the `execute` tool for DML ([ADR-0006](adr/0006-sql-classifier-and-write-gate.md)) |
 | `allow_ddl` | no | `false` | Enables DDL in `execute`; needs `allow_write` too ([ADR-0007](adr/0007-ddl-separate-flag.md)) |
 | `basic_auth` | no | – | `{ username, password = {env|keyring} }`. With `{ keyring = true }` the keyring account is `<profile>/basic_auth` |

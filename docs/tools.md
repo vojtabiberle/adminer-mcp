@@ -5,8 +5,8 @@ The tool contract for the agent. All tools except `list_profiles` accept these s
 | Parameter | Type | Description |
 |---|---|---|
 | `profile` | string | Profile name. Default is `default_profile` |
-| `database` | string | Database for this call. Default is `database` from the profile, else none (PostgreSQL then uses `postgres`) |
-| `schema` | string | Schema (`ns`) for this call. Only for drivers with schemas and only together with a database |
+| `database` | string | Database for this call. Default is `database` from the profile, else none (PostgreSQL then uses `postgres`, MySQL has no database selected) |
+| `schema` | string | Schema (`ns`) for this call. Only for drivers with schemas (PostgreSQL) and only together with a database. MySQL returns "driver does not support schemas" |
 
 The tools are stateless: the database selection is not remembered between calls. The agent passes it every time or relies on the profile default.
 
@@ -54,11 +54,11 @@ Output:
 
 ## `list_databases`
 
-Output: `{"databases": ["app", "postgres", …]}`. For PostgreSQL without templates (`NOT datistemplate`).
+Output: `{"databases": ["app", "postgres", …]}`. For PostgreSQL without templates (`NOT datistemplate`). For MySQL without `information_schema`, `performance_schema`, `mysql` and `sys` (they can still be queried by name); a user sees only the databases it has privileges for.
 
 ## `list_schemas`
 
-Output: `{"schemas": ["public", "audit", …]}` without system schemas (`pg_*`, `information_schema`). For drivers without schemas: error "driver does not support schemas".
+Output: `{"schemas": ["public", "audit", …]}` without system schemas (`pg_*`, `information_schema`). For drivers without schemas (MySQL): error "driver has no schemas".
 
 ## `list_tables`
 
@@ -69,12 +69,14 @@ Output:
   "database": "app",
   "schema": "public",
   "tables": [
-    {"schema": "public", "name": "orders", "type": "table", "estimated_rows": 120000, "comment": null}
+    {"schema": "public", "name": "orders", "type": "table", "estimated_rows": 120000, "comment": null, "engine": null}
   ]
 }
 ```
 
-`type`: `table`, `view`, `materialized_view`, `foreign_table`, `partitioned_table`. `estimated_rows` is an estimate from statistics (`reltuples`), not `count(*)`. Without `schema`, tables from all non-system schemas are returned.
+`type`: `table`, `view`, `materialized_view`, `foreign_table`, `partitioned_table` (PostgreSQL), `table`, `view`, `sequence` (MySQL/MariaDB). `estimated_rows` is an estimate from statistics (`reltuples`, InnoDB `table_rows`), not `count(*)`; `null` for views. `engine` is the MySQL storage engine (`InnoDB`, `MyISAM`, …), `null` for views and for PostgreSQL.
+
+PostgreSQL: without `schema`, tables from all non-system schemas are returned. MySQL ([ADR-0018](adr/0018-metadata-for-drivers-without-schemas.md)): a database is required (parameter or profile), otherwise `PolicyError`; the `schema` field holds the database name.
 
 ## `describe_table`
 
@@ -88,8 +90,9 @@ Output:
   "name": "orders",
   "type": "table",
   "comment": null,
+  "engine": null,
   "columns": [
-    {"name": "id", "type": "bigint", "nullable": false, "default": "nextval('orders_id_seq'::regclass)", "comment": null}
+    {"name": "id", "type": "bigint", "nullable": false, "default": "nextval('orders_id_seq'::regclass)", "comment": null, "extra": null}
   ],
   "primary_key": ["id"],
   "indexes": [{"name": "orders_status_idx", "columns": ["status"], "unique": false, "definition": "CREATE INDEX …"}],
@@ -97,7 +100,20 @@ Output:
 }
 ```
 
-The data comes from SQL queries on `pg_catalog` through the SQL command page (multiple statements in one request), not from parsing the Adminer table page.
+The data comes from SQL queries on `pg_catalog` (PostgreSQL) or `information_schema` (MySQL) through the SQL command page (multiple statements in one request), not from parsing the Adminer table page.
+
+Differences per driver ([ADR-0018](adr/0018-metadata-for-drivers-without-schemas.md)):
+
+| Field | PostgreSQL | MySQL / MariaDB |
+|---|---|---|
+| `table` input | `table` or `schema.table` | `table` or `database.table` (the prefix overrides `database`) |
+| `schema`, `references.schema` | schema | database |
+| `engine` | `null` | storage engine, `null` for views |
+| `columns[].type` | `format_type`, e.g. `numeric(30,10)` | `COLUMN_TYPE`, e.g. `decimal(30,10)`; MariaDB adds display widths (`int(11)`) |
+| `columns[].default` | SQL expression, e.g. `'new'::text` | MySQL: the raw value (`new`); MariaDB: an SQL expression (`'new'`); no default is `null` |
+| `columns[].extra` | `null` | `EXTRA`: `auto_increment`, `on update CURRENT_TIMESTAMP`, `VIRTUAL GENERATED`, … |
+| `indexes[].definition` | `CREATE INDEX …` | index type: `BTREE`, `FULLTEXT`, `SPATIAL`, `HASH` |
+| `indexes[].columns` | column names | column names; prefix indexes as `name(5)`, functional indexes as `(expression)` |
 
 ## `query`
 
@@ -136,7 +152,9 @@ Output:
 
 - Values are strings in the text form the database returns. NULL is `null`. Types are not converted, so nothing is lost (`numeric` precision, time zones).
 - A value longer than `max_cell_chars` is cut and ends with `… [truncated, N characters]`; `truncated_cells` counts them. The rows of one result stop at about 200,000 characters, with a warning.
-- Database notices (e.g. `RAISE NOTICE`) are in the `warnings` field of the statement.
+- Database notices (e.g. `RAISE NOTICE`) and MySQL warnings (`SHOW WARNINGS`, as lines `Warning 1292: …`) are in the `warnings` field of the statement. MariaDB repeats the warnings of the previous statement for a statement without tables.
+- A statement with several results (MySQL `CALL` of a procedure that returns result sets) returns the first result set; `warnings` says how many results were not shown. Adminer with PDO_MySQL cannot run such a `CALL` and returns an error.
+- Column types are the names Adminer reports (`int4`, `text`, … for PostgreSQL; `int`, `varchar`, `json`, … for MySQL). With the PDO extensions, `columns[].table` is `null` and MySQL types are less precise (`blob` for `TEXT`).
 - A binary value that is not UTF-8 is `{"binary_bytes": N}`, because Adminer does not return the content.
 - Result without rows: `"kind": "empty"`, `columns` is `null` (Adminer does not return column names for an empty result).
 - Error: `"kind": "error"`, `"error": "…"`. Further statements do not run (`error_stops`).
@@ -146,7 +164,7 @@ Output:
 
 Input: `sql` (one statement), `analyze` (bool, default `false`).
 
-- `analyze = true` actually runs the query (`EXPLAIN (ANALYZE, BUFFERS)`), so it is allowed only for statements that pass as reads. It runs in the read-only session like `query`.
+- `analyze = true` actually runs the query, so it is allowed only for statements that pass as reads. It runs in the read-only session like `query`. The form depends on the server: `EXPLAIN (ANALYZE, BUFFERS)` (PostgreSQL), `EXPLAIN ANALYZE` (MySQL 8.0.18+, a tree in one column), `ANALYZE` (MariaDB, a table with `r_rows`); the MCP server asks the server version once per session ([ADR-0015](adr/0015-one-server-dialect-runtime-flavor.md)).
 - The output has the same shape as `query` (one `result_set` with the plan rows, up to 10,000 rows).
 
 ## `execute`
@@ -170,7 +188,7 @@ The output has the same shape as `query`, plus a `transaction` object ([RFC-0001
 ```json
 "transaction": {
   "mode": "none | explicit | atomic | dry_run",
-  "outcome": "none | committed | rolled_back | dry_run_rolled_back | rolled_back_by_adminer",
+  "outcome": "none | committed | rolled_back | dry_run_rolled_back | rollback_incomplete | rolled_back_by_adminer",
   "failed_statement": 2
 }
 ```
@@ -187,7 +205,8 @@ The output has the same shape as `query`, plus a `transaction` object ([RFC-0001
 | `committed` | The transaction was committed |
 | `rolled_back` | The atomic block or the dry run failed, or the agent's own `ROLLBACK` ran; nothing from the transaction was saved |
 | `dry_run_rolled_back` | The dry run succeeded and was rolled back |
-| `rolled_back_by_adminer` | A transaction was still open at the end of the request and Adminer rolled it back ([ADR-0012](adr/0012-report-adminer-rollback.md)) |
+| `rollback_incomplete` | MySQL `dry_run`: the rollback could not undo changes of a non-transactional table (for example a MyISAM table changed by a trigger); those changes were saved ([ADR-0016](adr/0016-mysql-non-transactional-tables.md)) |
+| `rolled_back_by_adminer` | A transaction was still open at the end of the request and Adminer rolled it back ([ADR-0012](adr/0012-report-adminer-rollback.md)). With MySQLi, Adminer does not report it and the MCP server infers it from the statements ([ADR-0017](adr/0017-infer-silent-adminer-rollback.md)) |
 
 `failed_statement` is the index of the failed statement or `null`. Warnings in `warnings` explain the outcome, e.g. that earlier statements stay applied in autocommit, or that nothing was saved.
 
@@ -196,6 +215,7 @@ Warnings in the tool description for the agent:
 - Without `atomic` or `dry_run`, each statement runs immediately in autocommit. If an error occurs in the middle, the earlier statements stay applied and the later ones do not run.
 - An explicit `BEGIN … COMMIT` works within one call. Adminer rolls back an unfinished transaction at the end of the request; a transaction does not persist between calls.
 - `dry_run` really runs the statements: it takes locks and costs the same as a real run; side effects in triggers are not undone.
+- MySQL: `atomic` and `dry_run` need tables whose engine rolls back (InnoDB). Other engines, views, unknown tables and DDL are rejected before anything runs; a trigger can still write to a MyISAM table (`rollback_incomplete`).
 
 ## `reconnect`
 

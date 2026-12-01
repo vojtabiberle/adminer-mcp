@@ -1,0 +1,19 @@
+{
+  "_comment": "Server versions of the integration tests (ADR-0019): every line that is supported upstream or left support less than 12 months ago. CI runs all of them with the native PHP extensions and PDO for the entries marked newest; the canary runs everything with both. Checked on 2026-12-01 against endoflife.date.",
+  "servers": [
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:14", "version": "14"},
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:15", "version": "15"},
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:16", "version": "16"},
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:17", "version": "17"},
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:18", "version": "18"},
+    {"backend": "pgsql", "service": "postgres", "variable": "POSTGRES_IMAGE", "image": "postgres:19", "version": "19", "newest": true},
+    {"backend": "mysql", "service": "mysql", "variable": "MYSQL_IMAGE", "image": "mysql:8.0", "version": "8.0"},
+    {"backend": "mysql", "service": "mysql", "variable": "MYSQL_IMAGE", "image": "mysql:8.4", "version": "8.4"},
+    {"backend": "mysql", "service": "mysql", "variable": "MYSQL_IMAGE", "image": "mysql:9.7", "version": "9.7", "newest": true},
+    {"backend": "mariadb", "service": "mariadb", "variable": "MARIADB_IMAGE", "image": "mariadb:10.6", "version": "10.6"},
+    {"backend": "mariadb", "service": "mariadb", "variable": "MARIADB_IMAGE", "image": "mariadb:10.11", "version": "10.11"},
+    {"backend": "mariadb", "service": "mariadb", "variable": "MARIADB_IMAGE", "image": "mariadb:11.4", "version": "11.4"},
+    {"backend": "mariadb", "service": "mariadb", "variable": "MARIADB_IMAGE", "image": "mariadb:11.8", "version": "11.8"},
+    {"backend": "mariadb", "service": "mariadb", "variable": "MARIADB_IMAGE", "image": "mariadb:12.3", "version": "12.3", "newest": true}
+  ]
+}
