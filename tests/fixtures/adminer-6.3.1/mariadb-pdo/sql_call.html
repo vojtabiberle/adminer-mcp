@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang='en' dir='ltr' class='ltr nojs'>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL command - mariadb - Adminer</title>
+<link rel="stylesheet" href="adminer.php?file=default.css&amp;version=6.3.1+5c48c0d4">
+<link rel='stylesheet' media='(prefers-color-scheme: dark)' href='adminer.php?file=dark.css&amp;version=6.3.1+5c48c0d4'>
+<meta name='color-scheme' content='light dark'>
+<script src='adminer.php?file=functions.js&amp;version=6.3.1+5c48c0d4' nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM="></script>
+<link rel='icon' href='data:image/gif;base64,R0lGODlhEAAQAJEAAAQCBPz+/PwCBAROZCH5BAEAAAAALAAAAAAQABAAAAI2hI+pGO1rmghihiUdvUBnZ3XBQA7f05mOak1RWXrNq5nQWHMKvuoJ37BhVEEfYxQzHjWQ5qIAADs='>
+<link rel='apple-touch-icon' href='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4'>
+<link rel='manifest' href='adminer.php?manifest=' crossorigin='use-credentials'>
+
+<body class=' adminer'>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">onload = partial(verifyVersion, '6.3.1');
+
+const offlineMessage = 'You are offline.';
+const numberFormat = '#,##0';
+const numberDigits = '0123456789';
+const urlSeparators = '&';</script>
+<div id='help' class='jush-sql jsonly hidden' data-onmouseover='helpKeep()' data-onmouseout='helpMouseout()'></div>
+<div id='content'>
+<span id='menuopen' class='jsonly' data-onclick='menuToggle()'><button title='Menu' class='icon icon-move' aria-expanded='false'></button></span>
+<p id="breadcrumb"><span id='jump'><input type='search' form='jump-form' name='filter' value='' placeholder='Search' aria-label='Search' autocomplete='off' autocapitalize='off' role='combobox' aria-expanded='false' aria-autocomplete='list' aria-controls='jump-list' data-oninput='jumpInput()' data-onkeydown='jumpKeydown()' data-select='select' data-insert='insert' data-search='Search data in tables' data-schema='Schema' data-database='Database'><input type='submit' form='jump-form' value='Search' class='hidden'></span> <a href="adminer.php?server=mariadb">MariaDB</a> » <a href='adminer.php?server=mariadb&amp;username=reader' accesskey='1' title='Alt+Shift+1'>mariadb</a> » <a href="adminer.php?server=mariadb&amp;username=reader&amp;db=app">app</a> » SQL command
+<form id='jump-form'>
+<input type='hidden' name='server' value='mariadb'>
+<input type='hidden' name='username' value='reader'>
+<input type='hidden' name='db' value='app'>
+</form>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">jumpSetup();</script>
+<h2>SQL command</h2>
+<div id='ajaxstatus' role='status' class='jsonly'></div>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">if (navigator.serviceWorker) {
+	navigator.serviceWorker.register('adminer.php?file=worker.js&version=6.3.1+5c48c0d4', {scope: location.pathname}).catch(() => {});
+}</script>
+<pre id='sql-1'><code class='jush-sql'>CALL two_results()</code></pre>
+<form method='post'>
+<div class='scrollable'>
+<table class='nowrap odds' data-onclick='tableClick()' data-ondblclick='tableClick()' data-onkeydown='editingKeydown()'>
+<thead><tr><th title='int'>first<tbody>
+<tr><td class='number'>1</table>
+</div>
+<p class='sql-footer'>1 row <span class='time'>(0.000 s)</span> <a href='adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;sql=CALL+two_results()'>Edit</a>, <a href='#export-1' class='toggle'>Export</a><span id='export-1' class='hidden'>: <select name='output'><option value="text">open<option value="file">save<option value="gz">gzip</select> <select name='format'><option value="sql">SQL<option value="csv">CSV,<option value="csv;">CSV;<option value="tsv">TSV</select><input type='hidden' name='query' value='CALL two_results()'>
+<input type='submit' name='export' value='Export'><input type='hidden' name='token' value='5405545402070709005150080d00025c565e5d07070f50045b5001070f075300:22ee7ce9674083dd78d007c1ba9190d7'>
+</span>
+</form>
+<p class='error'>Error in query (2014): Cannot execute queries while there are pending result sets. Consider unsetting the previous PDOStatement or calling PDOStatement::closeCursor()
+
+<form method="post" enctype="multipart/form-data" id="form" data-onsubmit='sqlSubmit("adminer.php?server=mariadb&amp;username=reader&amp;db=app", 2000)'>
+<p><textarea name='query' rows='20' cols='80' class='sqlarea jush-sql' spellcheck='false' wrap='off' data-error-line='1'>
+CALL two_results()</textarea><p><input type='submit' value='Execute' title='Ctrl+Enter'>
+Limit rows: <input type='number' name='limit' class='size' value='20'>
+<label><input type='checkbox' name='error_stops' value='1' checked>Stop on error</label>
+<label><input type='checkbox' name='only_errors' value='1'>Show only errors</label>
+<input type='hidden' name='token' value='0301085403505a065251505a040a5f0857505d55550e550c5d08590e50540506:e69e6486d74b199066dbb6f9d9a8fc21'>
+<fieldset><legend><a href='#fieldset-history' class='toggle'>History</a></legend><div id='fieldset-history' class='hidden'>
+<div><a href="adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;sql=&amp;history=0" class="hover">Edit</a> <span class='time' title='2026-12-01'>19:10:57</span> <code class='sql jush-sql'>CALL two_results();</code></div>
+<input type='submit' name='clear' value='Clear'>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;sql=&amp;history=all'>Edit all</a>
+</div></fieldset>
+</form>
+</div>
+
+<div id='foot' class='foot'>
+<div id='menu'>
+<h1><a href='https://www.adminer.org/' target="_blank" rel="noreferrer noopener" id='h1'><img src='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4' width='24' height='24' alt='' id='logo'>Adminer</a> <span class='version'>6.3.1 <a href='https://www.adminer.org/#download' target="_blank" rel="noreferrer noopener" id='version'><noscript><iframe sandbox src='https://www.adminer.org/version/?current=6.3.1&amp;noscript=1'></iframe></noscript></a></span></h1>
+<form method='post'>
+<div id='lang'><label>Language: <select name='lang' data-onchange='formSubmit()'><option value="en" selected>English<option value="id">Bahasa Indonesia<option value="ms">Bahasa Melayu<option value="bs">Bosanski<option value="ca">Català<option value="cs">Čeština<option value="da">Dansk<option value="de">Deutsch<option value="et">Eesti<option value="es">Español<option value="fr">Français<option value="gl">Galego<option value="hr">Hrvatski<option value="it">Italiano<option value="lv">Latviešu<option value="lt">Lietuvių<option value="ro">Limba Română<option value="hu">Magyar<option value="nl">Nederlands<option value="no">Norsk<option value="uz">Oʻzbekcha<option value="pl">Polski<option value="pt">Português<option value="pt-br">Português (Brazil)<option value="sk">Slovenčina<option value="sl">Slovenski<option value="fi">Suomi<option value="sv">Svenska<option value="vi">Tiếng Việt<option value="tr">Türkçe<option value="bg">Български<option value="el">Ελληνικά<option value="ru">Русский<option value="sr">Српски<option value="uk">Українська<option value="he">עברית<option value="ar">العربية<option value="fa">فارسی<option value="hi">हिन्दी<option value="bn">বাংলা<option value="ta">த‌மிழ்<option value="th">ภาษาไทย<option value="ka">ქართული<option value="ja">日本語<option value="zh">简体中文<option value="zh-tw">繁體中文<option value="ko">한국어</select></label> <input type='submit' value='Use' class='hidden'>
+<input type='hidden' name='token' value='04070408500103545051555b060b515c07545f540e5d560c5a540c5755000203:b059eeadf71c387df2fc9ee9ce4ac754'>
+</div>
+</form>
+<p class='error'>Cannot execute queries while there are pending result sets. Consider unsetting the previous PDOStatement or calling PDOStatement::closeCursor()
+<script src='adminer.php?file=jush.js&amp;version=6.3.1+5c48c0d4' nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=" defer></script>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">
+</script>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">syntaxHighlighting('11.8', 'maria');</script>
+<form>
+<p id='dbs'>
+<input type='hidden' name='server' value='mariadb'>
+<input type='hidden' name='username' value='reader'>
+<label title='Database'>DB: <input name='db' value='app' autocapitalize='off' size='19'>
+</label><input type='submit' value='Use'>
+<input type='hidden' name='sql' value=''>
+</p></form>
+<p class='links'>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;sql=' class='active '>SQL command</a>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;import='>Import</a>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;dump=' id='dump'>Export</a>
+<a href="adminer.php?server=mariadb&amp;username=reader&amp;db=app&amp;create=">Create table</a>
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">jumpSections.unshift(...[["Create table","adminer.php?server=mariadb&username=reader&db=app&create="],["Create view","adminer.php?server=mariadb&username=reader&db=app&view="],["Database schema","adminer.php?server=mariadb&username=reader&db=app&schema="],["Routines","adminer.php?server=mariadb&username=reader&db=app#routines"],["Events","adminer.php?server=mariadb&username=reader&db=app#events"],["Privileges","adminer.php?server=mariadb&username=reader&privileges="],["Process list","adminer.php?server=mariadb&username=reader&processlist="],["Variables","adminer.php?server=mariadb&username=reader&variables="],["Status","adminer.php?server=mariadb&username=reader&status="]]);</script>
+<p class='message'>No tables.</p>
+</div>
+<form method="post">
+<p class="logout">
+<span title="Username">reader
+</span>
+<input type='submit' name='logout' value='Logout' id='logout'>
+<a href='https://www.adminer.org/donation/' target="_blank" rel="noreferrer noopener" id='donation' title='Donate'>❤️</a>
+<input type='hidden' name='token' value='050004090c0151540e0054010304520d57000a56025a550d58010c0f0300510f:c7589e3d8f0967456f3a5bf8a04957f8'>
+</form>
+</div>
+
+<script nonce="NDI2ZDllNGVhYmQwMTE5MzI1YjYzMmIzOWZhODViNmM=">setupSubmitHighlight(document);</script>

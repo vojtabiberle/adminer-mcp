@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang='en' dir='ltr' class='ltr nojs'>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL command - mariadb - Adminer</title>
+<link rel="stylesheet" href="adminer.php?file=default.css&amp;version=6.3.1+5c48c0d4">
+<link rel='stylesheet' media='(prefers-color-scheme: dark)' href='adminer.php?file=dark.css&amp;version=6.3.1+5c48c0d4'>
+<meta name='color-scheme' content='light dark'>
+<script src='adminer.php?file=functions.js&amp;version=6.3.1+5c48c0d4' nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU="></script>
+<link rel='icon' href='data:image/gif;base64,R0lGODlhEAAQAJEAAAQCBPz+/PwCBAROZCH5BAEAAAAALAAAAAAQABAAAAI2hI+pGO1rmghihiUdvUBnZ3XBQA7f05mOak1RWXrNq5nQWHMKvuoJ37BhVEEfYxQzHjWQ5qIAADs='>
+<link rel='apple-touch-icon' href='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4'>
+<link rel='manifest' href='adminer.php?manifest=' crossorigin='use-credentials'>
+
+<body class=' adminer'>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">onload = partial(verifyVersion, '6.3.1');
+
+const offlineMessage = 'You are offline.';
+const numberFormat = '#,##0';
+const numberDigits = '0123456789';
+const urlSeparators = '&';</script>
+<div id='help' class='jush-sql jsonly hidden' data-onmouseover='helpKeep()' data-onmouseout='helpMouseout()'></div>
+<div id='content'>
+<span id='menuopen' class='jsonly' data-onclick='menuToggle()'><button title='Menu' class='icon icon-move' aria-expanded='false'></button></span>
+<p id="breadcrumb"><span id='jump'><input type='search' form='jump-form' name='filter' value='' placeholder='Search' aria-label='Search' autocomplete='off' autocapitalize='off' role='combobox' aria-expanded='false' aria-autocomplete='list' aria-controls='jump-list' data-oninput='jumpInput()' data-onkeydown='jumpKeydown()' data-select='select' data-insert='insert' data-search='Search data in tables' data-schema='Schema' data-database='Database'><input type='submit' form='jump-form' value='Search' class='hidden'></span> <a href="adminer.php?server=mariadb">MariaDB</a> » <a href='adminer.php?server=mariadb&amp;username=reader' accesskey='1' title='Alt+Shift+1'>mariadb</a> » SQL command
+<form id='jump-form'>
+<input type='hidden' name='server' value='mariadb'>
+<input type='hidden' name='username' value='reader'>
+</form>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">jumpSetup();</script>
+<h2>SQL command</h2>
+<div id='ajaxstatus' role='status' class='jsonly'></div>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">if (navigator.serviceWorker) {
+	navigator.serviceWorker.register('adminer.php?file=worker.js&version=6.3.1+5c48c0d4', {scope: location.pathname}).catch(() => {});
+}</script>
+<pre id='sql-1'><code class='jush-sql'>SELECT DATABASE()</code></pre>
+<form method='post'>
+<div class='scrollable'>
+<table class='nowrap odds' data-onclick='tableClick()' data-ondblclick='tableClick()' data-onkeydown='editingKeydown()'>
+<thead><tr><th title='varchar'>DATABASE()<tbody>
+<tr><td><i>NULL</i></table>
+</div>
+<p class='sql-footer'>1 row <span class='time'>(0.000 s)</span> <a href='adminer.php?server=mariadb&amp;username=reader&amp;sql=SELECT+DATABASE()'>Edit</a>, <a href='#explain-1' class='toggle'>Explain</a>, <a href='#export-1' class='toggle'>Export</a><span id='export-1' class='hidden'>: <select name='output'><option value="text">open<option value="file">save<option value="gz">gzip</select> <select name='format'><option value="sql">SQL<option value="csv">CSV,<option value="csv;">CSV;<option value="tsv">TSV</select><input type='hidden' name='query' value='SELECT DATABASE()'>
+<input type='submit' name='export' value='Export'><input type='hidden' name='token' value='0106530a0802005302015202505552500002555e55010501040b545452555654:5012905a70f0e7da2fd8c9acb9aacddd'>
+</span>
+</form>
+<div id='explain-1' class='hidden explain'>
+<div class='scrollable'>
+<table class='nowrap odds'>
+<thead><tr><th title='bigint'>id<th title='varchar'>select_type<th title='varchar'>table<th title='varchar'>type<th title='varchar'>possible_keys<th title='varchar'>key<th title='varchar'>key_len<th title='varchar'>ref<th title='varchar'>rows<th title='varchar'>Extra<tbody>
+<tr><td class='number'>1<td>SIMPLE<td><i>NULL</i><td><i>NULL</i><td><i>NULL</i><td><i>NULL</i><td><i>NULL</i><td><i>NULL</i><td><i>NULL</i><td>No tables used</table>
+</div>
+</div>
+
+<form method="post" enctype="multipart/form-data" id="form" data-onsubmit='sqlSubmit("adminer.php?server=mariadb&amp;username=reader", 2000)'>
+<p><textarea name='query' rows='20' cols='80' class='sqlarea jush-sql' spellcheck='false' wrap='off'>
+SELECT DATABASE()</textarea><p><input type='submit' value='Execute' title='Ctrl+Enter'>
+Limit rows: <input type='number' name='limit' class='size' value='20'>
+<label><input type='checkbox' name='error_stops' value='1' checked>Stop on error</label>
+<label><input type='checkbox' name='only_errors' value='1'>Show only errors</label>
+<input type='hidden' name='token' value='5704575a0253575350500c510655040251015457000b5d575e07075354095156:c25b3abaea8c3723cee16395852fe8cf'>
+<fieldset><legend><a href='#fieldset-history' class='toggle'>History</a></legend><div id='fieldset-history' class='hidden'>
+<div><a href="adminer.php?server=mariadb&amp;username=reader&amp;sql=&amp;history=0" class="hover">Edit</a> <span class='time' title='2026-12-01'>19:10:57</span> <code class='sql jush-sql'>SELECT DATABASE();</code></div>
+<input type='submit' name='clear' value='Clear'>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;sql=&amp;history=all'>Edit all</a>
+</div></fieldset>
+</form>
+</div>
+
+<div id='foot' class='foot'>
+<div id='menu'>
+<h1><a href='https://www.adminer.org/' target="_blank" rel="noreferrer noopener" id='h1'><img src='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4' width='24' height='24' alt='' id='logo'>Adminer</a> <span class='version'>6.3.1 <a href='https://www.adminer.org/#download' target="_blank" rel="noreferrer noopener" id='version'><noscript><iframe sandbox src='https://www.adminer.org/version/?current=6.3.1&amp;noscript=1'></iframe></noscript></a></span></h1>
+<form method='post'>
+<div id='lang'><label>Language: <select name='lang' data-onchange='formSubmit()'><option value="en" selected>English<option value="id">Bahasa Indonesia<option value="ms">Bahasa Melayu<option value="bs">Bosanski<option value="ca">Català<option value="cs">Čeština<option value="da">Dansk<option value="de">Deutsch<option value="et">Eesti<option value="es">Español<option value="fr">Français<option value="gl">Galego<option value="hr">Hrvatski<option value="it">Italiano<option value="lv">Latviešu<option value="lt">Lietuvių<option value="ro">Limba Română<option value="hu">Magyar<option value="nl">Nederlands<option value="no">Norsk<option value="uz">Oʻzbekcha<option value="pl">Polski<option value="pt">Português<option value="pt-br">Português (Brazil)<option value="sk">Slovenčina<option value="sl">Slovenski<option value="fi">Suomi<option value="sv">Svenska<option value="vi">Tiếng Việt<option value="tr">Türkçe<option value="bg">Български<option value="el">Ελληνικά<option value="ru">Русский<option value="sr">Српски<option value="uk">Українська<option value="he">עברית<option value="ar">العربية<option value="fa">فارسی<option value="hi">हिन्दी<option value="bn">বাংলা<option value="ta">த‌மிழ்<option value="th">ภาษาไทย<option value="ka">ქართული<option value="ja">日本語<option value="zh">简体中文<option value="zh-tw">繁體中文<option value="ko">한국어</select></label> <input type='submit' value='Use' class='hidden'>
+<input type='hidden' name='token' value='0104070100030406075000000c575555025d0200060b02015f0a530257045054:52e911142a4295cd093f03fc98f7f5bd'>
+</div>
+</form>
+<script src='adminer.php?file=jush.js&amp;version=6.3.1+5c48c0d4' nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=" defer></script>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">
+</script>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">syntaxHighlighting('11.8', 'maria');</script>
+<form>
+<p id='dbs'>
+<input type='hidden' name='server' value='mariadb'>
+<input type='hidden' name='username' value='reader'>
+<label title='Database'>DB: <select name='db' data-onmousedown='dbMouseDown()' data-onchange='dbChange()'><option value="" selected><option>app<option>other<optgroup label="System"><option>information_schema</optgroup></select></label><input type='submit' value='Use' class='hidden'>
+<input type='hidden' name='sql' value=''>
+</p></form>
+<p class='links'>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;sql=' class='active '>SQL command</a>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;import='>Import</a>
+<a href='adminer.php?server=mariadb&amp;username=reader&amp;dump=' id='dump'>Export</a>
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">jumpSections.unshift(...[["Privileges","adminer.php?server=mariadb&username=reader&privileges="],["Process list","adminer.php?server=mariadb&username=reader&processlist="],["Variables","adminer.php?server=mariadb&username=reader&variables="],["Status","adminer.php?server=mariadb&username=reader&status="]]);</script>
+</div>
+<form method="post">
+<p class="logout">
+<span title="Username">reader
+</span>
+<input type='submit' name='logout' value='Logout' id='logout'>
+<a href='https://www.adminer.org/donation/' target="_blank" rel="noreferrer noopener" id='donation' title='Donate'>❤️</a>
+<input type='hidden' name='token' value='0d52010a555157560c080006070455080505055f500c5650550a0c5455095401:9dc2dcbd99442fc97a49f422389ad8f1'>
+</form>
+</div>
+
+<script nonce="YTI2Zjk4YTgzNjk4NzFjODk4MWFhMjg5NGUyODE3NjU=">setupSubmitHighlight(document);</script>

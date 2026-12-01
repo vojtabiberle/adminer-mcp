@@ -59,6 +59,9 @@ class Statement:
     sql: str
     outcome: Outcome | None = None
     warnings: str | None = None
+    """Database warnings and notices (PostgreSQL notices, MySQL `SHOW WARNINGS`)."""
+    dropped_results: int = 0
+    """Further results of the same statement that are not in `outcome` (e.g. MySQL `CALL`)."""
 
 
 @dataclass

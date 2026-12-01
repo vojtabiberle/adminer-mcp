@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang='en' dir='ltr' class='ltr nojs'>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL command - mysql - Adminer</title>
+<link rel="stylesheet" href="adminer.php?file=default.css&amp;version=6.3.1+5c48c0d4">
+<link rel='stylesheet' media='(prefers-color-scheme: dark)' href='adminer.php?file=dark.css&amp;version=6.3.1+5c48c0d4'>
+<meta name='color-scheme' content='light dark'>
+<script src='adminer.php?file=functions.js&amp;version=6.3.1+5c48c0d4' nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY="></script>
+<link rel='icon' href='data:image/gif;base64,R0lGODlhEAAQAJEAAAQCBPz+/PwCBAROZCH5BAEAAAAALAAAAAAQABAAAAI2hI+pGO1rmghihiUdvUBnZ3XBQA7f05mOak1RWXrNq5nQWHMKvuoJ37BhVEEfYxQzHjWQ5qIAADs='>
+<link rel='apple-touch-icon' href='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4'>
+<link rel='manifest' href='adminer.php?manifest=' crossorigin='use-credentials'>
+
+<body class=' adminer'>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">onload = partial(verifyVersion, '6.3.1');
+
+const offlineMessage = 'You are offline.';
+const numberFormat = '#,##0';
+const numberDigits = '0123456789';
+const urlSeparators = '&';</script>
+<div id='help' class='jush-sql jsonly hidden' data-onmouseover='helpKeep()' data-onmouseout='helpMouseout()'></div>
+<div id='content'>
+<span id='menuopen' class='jsonly' data-onclick='menuToggle()'><button title='Menu' class='icon icon-move' aria-expanded='false'></button></span>
+<p id="breadcrumb"><span id='jump'><input type='search' form='jump-form' name='filter' value='' placeholder='Search' aria-label='Search' autocomplete='off' autocapitalize='off' role='combobox' aria-expanded='false' aria-autocomplete='list' aria-controls='jump-list' data-oninput='jumpInput()' data-onkeydown='jumpKeydown()' data-select='select' data-insert='insert' data-search='Search data in tables' data-schema='Schema' data-database='Database'><input type='submit' form='jump-form' value='Search' class='hidden'></span> <a href="adminer.php?server=mysql">MySQL</a> » <a href='adminer.php?server=mysql&amp;username=writer' accesskey='1' title='Alt+Shift+1'>mysql</a> » <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app">app</a> » SQL command
+<form id='jump-form'>
+<input type='hidden' name='server' value='mysql'>
+<input type='hidden' name='username' value='writer'>
+<input type='hidden' name='db' value='app'>
+</form>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">jumpSetup();</script>
+<h2>SQL command</h2>
+<div id='ajaxstatus' role='status' class='jsonly'></div>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">if (navigator.serviceWorker) {
+	navigator.serviceWorker.register('adminer.php?file=worker.js&version=6.3.1+5c48c0d4', {scope: location.pathname}).catch(() => {});
+}</script>
+<pre id='sql-1'><code class='jush-sql'>SET SESSION TRANSACTION READ ONLY</code></pre>
+<p class='message' title=''>Query executed OK, 0 rows affected. <span class='time'>(0.000 s)</span> <a href='adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;sql=SET+SESSION+TRANSACTION+READ+ONLY'>Edit</a>
+<pre id='sql-2'><code class='jush-sql'>SELECT archive_orders()</code></pre>
+<p class='error'>Error in query (1792): Cannot execute statement in a READ ONLY transaction.
+<p class='error'>Error in query:  <a href='#sql-2'>2</a>
+
+<form method="post" enctype="multipart/form-data" id="form" data-onsubmit='sqlSubmit("adminer.php?server=mysql&amp;username=writer&amp;db=app", 2000)'>
+<p><textarea name='query' rows='20' cols='80' class='sqlarea jush-sql' spellcheck='false' wrap='off' data-error-line='1'>
+SET SESSION TRANSACTION READ ONLY; SELECT archive_orders();</textarea><p><input type='submit' value='Execute' title='Ctrl+Enter'>
+Limit rows: <input type='number' name='limit' class='size' value='20'>
+<label><input type='checkbox' name='error_stops' value='1' checked>Stop on error</label>
+<label><input type='checkbox' name='only_errors' value='1'>Show only errors</label>
+<input type='hidden' name='token' value='07070e0e5951005a08005d0a00545f0704085d560601565b5e000456010e5108:3b8883e819934d9049dbe438fa204939'>
+<fieldset><legend><a href='#fieldset-history' class='toggle'>History</a></legend><div id='fieldset-history' class='hidden'>
+<div><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;sql=&amp;history=0" class="hover">Edit</a> <span class='time' title='2026-12-01'>19:10:56</span> <code class='sql jush-sql'>SET SESSION TRANSACTION READ ONLY; SELECT archive_orders();</code></div>
+<input type='submit' name='clear' value='Clear'>
+<a href='adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;sql=&amp;history=all'>Edit all</a>
+</div></fieldset>
+</form>
+</div>
+
+<div id='foot' class='foot'>
+<div id='menu'>
+<h1><a href='https://www.adminer.org/' target="_blank" rel="noreferrer noopener" id='h1'><img src='adminer.php?file=logo.svg&amp;version=6.3.1+5c48c0d4' width='24' height='24' alt='' id='logo'>Adminer</a> <span class='version'>6.3.1 <a href='https://www.adminer.org/#download' target="_blank" rel="noreferrer noopener" id='version'><noscript><iframe sandbox src='https://www.adminer.org/version/?current=6.3.1&amp;noscript=1'></iframe></noscript></a></span></h1>
+<form method='post'>
+<div id='lang'><label>Language: <select name='lang' data-onchange='formSubmit()'><option value="en" selected>English<option value="id">Bahasa Indonesia<option value="ms">Bahasa Melayu<option value="bs">Bosanski<option value="ca">Català<option value="cs">Čeština<option value="da">Dansk<option value="de">Deutsch<option value="et">Eesti<option value="es">Español<option value="fr">Français<option value="gl">Galego<option value="hr">Hrvatski<option value="it">Italiano<option value="lv">Latviešu<option value="lt">Lietuvių<option value="ro">Limba Română<option value="hu">Magyar<option value="nl">Nederlands<option value="no">Norsk<option value="uz">Oʻzbekcha<option value="pl">Polski<option value="pt">Português<option value="pt-br">Português (Brazil)<option value="sk">Slovenčina<option value="sl">Slovenski<option value="fi">Suomi<option value="sv">Svenska<option value="vi">Tiếng Việt<option value="tr">Türkçe<option value="bg">Български<option value="el">Ελληνικά<option value="ru">Русский<option value="sr">Српски<option value="uk">Українська<option value="he">עברית<option value="ar">العربية<option value="fa">فارسی<option value="hi">हिन्दी<option value="bn">বাংলা<option value="ta">த‌மிழ்<option value="th">ภาษาไทย<option value="ka">ქართული<option value="ja">日本語<option value="zh">简体中文<option value="zh-tw">繁體中文<option value="ko">한국어</select></label> <input type='submit' value='Use' class='hidden'>
+<input type='hidden' name='token' value='57500250045b04530e0a550a5600000e09040b5052545c010d5453050d060708:c54fe9a17313b0f9952d1a9b55ec81e9'>
+</div>
+</form>
+<script src='adminer.php?file=jush.js&amp;version=6.3.1+5c48c0d4' nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=" defer></script>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">
+var jushLinks = { sql:{
+	"adminer.php?server=mysql&username=writer&db=app&table=$&": /\b(?<!\$)(audited|big|customers|log|mylog|open_orders|orders)(?!\$)\b/g,
+	"adminer.php?server=mysql&username=writer&db=app&function=archive_myisam&name=$&": /\barchive_myisam(?=["`\]]?\()/g,
+	"adminer.php?server=mysql&username=writer&db=app&function=archive_orders&name=$&": /\barchive_orders(?=["`\]]?\()/g,
+	"adminer.php?server=mysql&username=writer&db=app&function=two_results&name=$&": /\btwo_results(?=["`\]]?\()/g
+}
+};
+jushLinks.bac = jushLinks.sql;
+jushLinks.bra = jushLinks.sql;
+jushLinks.sqlite_quo = jushLinks.sql;
+jushLinks.mssql_bra = jushLinks.sql;
+addEventListener('DOMContentLoaded', () => { autocompleter = jush.autocompleteSql('``', {"audited":["id","value"],"big":["id","label"],"customers":["id","name","email"],"log":["id","message"],"mylog":["id","message"],"open_orders":["id","customer_id","status","note","amount","created_at","data","tags","payload","code"],"orders":["id","customer_id","status","note","amount","created_at","data","tags","payload","code"]}, null); });
+</script>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">syntaxHighlighting('8.4', 'mysql');</script>
+<form>
+<p id='dbs'>
+<input type='hidden' name='server' value='mysql'>
+<input type='hidden' name='username' value='writer'>
+<label title='Database'>DB: <select name='db' data-onmousedown='dbMouseDown()' data-onchange='dbChange()'><option value=""><option selected>app<option>other<optgroup label="System"><option>information_schema<option>performance_schema</optgroup></select></label><input type='submit' value='Use' class='hidden'>
+<input type='hidden' name='sql' value=''>
+</p></form>
+<p class='links'>
+<a href='adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;sql=' class='active '>SQL command</a>
+<a href='adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;import='>Import</a>
+<a href='adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;dump=' id='dump'>Export</a>
+<a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;create=">Create table</a>
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">jumpSections.unshift(...[["Create table","adminer.php?server=mysql&username=writer&db=app&create="],["Create view","adminer.php?server=mysql&username=writer&db=app&view="],["Database schema","adminer.php?server=mysql&username=writer&db=app&schema="],["Routines","adminer.php?server=mysql&username=writer&db=app#routines"],["Events","adminer.php?server=mysql&username=writer&db=app#events"],["Privileges","adminer.php?server=mysql&username=writer&privileges="],["Process list","adminer.php?server=mysql&username=writer&processlist="],["Variables","adminer.php?server=mysql&username=writer&variables="],["Status","adminer.php?server=mysql&username=writer&status="]]);</script>
+<ul id='tables' data-onmouseover='menuOver()' data-onmouseout='menuOut()'><li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=audited" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=audited" class='structure' title='Show structure'>audited</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=big" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=big" class='structure' title='Show structure'>big</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=customers" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=customers" class='structure' title='Show structure'>customers</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=log" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=log" class='structure' title='Show structure'>log</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=mylog" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=mylog" class='structure' title='Show structure'>mylog</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=open_orders" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=open_orders" class='view' title='Show structure'>open_orders</a>
+<li><a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;select=orders" class='select hover' title='Select data'>select</a> <a href="adminer.php?server=mysql&amp;username=writer&amp;db=app&amp;table=orders" class='structure' title='Show structure'>orders</a>
+</ul>
+</div>
+<form method="post">
+<p class="logout">
+<span title="Username">writer
+</span>
+<input type='submit' name='logout' value='Logout' id='logout'>
+<a href='https://www.adminer.org/donation/' target="_blank" rel="noreferrer noopener" id='donation' title='Donate'>❤️</a>
+<input type='hidden' name='token' value='0107010107555c570d0e565f0102030f08050003015751015c500e5653020001:5b77f795472f52e88497bb4bd180f5b0'>
+</form>
+</div>
+
+<script nonce="ZDZjNjQ0YjhkNzAyMzc0OTVjODlmYzAwMGE1NjRkMzY=">setupSubmitHighlight(document);</script>

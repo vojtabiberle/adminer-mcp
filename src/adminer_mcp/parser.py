@@ -1,4 +1,4 @@
-"""Stateless parsing of Adminer 6.3.1 HTML responses.
+"""Stateless parsing of Adminer HTML responses (tested with 6.3.1).
 
 See docs/adminer-protocol.md for the markup this module depends on. Every unknown shape
 raises ProtocolError; the parser never silently returns an empty result.
@@ -17,6 +17,7 @@ from adminer_mcp.models import (
     Cell,
     Column,
     Empty,
+    Outcome,
     ResultSet,
     SqlPage,
     Statement,
@@ -122,6 +123,44 @@ def _inside_sql_form(node: LexborNode, content: LexborNode) -> bool:
     return False
 
 
+def _inside_warnings(node: LexborNode, content: LexborNode) -> bool:
+    """MySQL: Adminer prints `SHOW WARNINGS` as a table inside `div#warnings-N`."""
+    parent = node.parent
+    while parent is not None and parent.mem_id != content.mem_id:
+        if (parent.attributes.get("id") or "").startswith("warnings-"):
+            return True
+        parent = parent.parent
+    return False
+
+
+def _warnings_text(div: LexborNode) -> str:
+    """PostgreSQL notices as they are; MySQL warning rows as `Level Code: Text` lines."""
+    table = div.css_first("table.nowrap")
+    if table is None:
+        return div.text().strip()
+    lines = []
+    for row in _parse_table(table).rows:
+        level, code, message = (
+            str(cell) if cell is not None else "" for cell in [*row, "", ""][:3]
+        )
+        lines.append(f"{level} {code}: {message}")
+    return "\n".join(lines)
+
+
+def _set_outcome(statement: Statement, outcome: Outcome) -> None:
+    """One statement can produce several results (MySQL `CALL`). The outcome is the error if
+    there is one, else the first result set, else the last outcome; the rest is counted."""
+    current = statement.outcome
+    if current is None:
+        statement.outcome = outcome
+        return
+    statement.dropped_results += 1
+    if isinstance(current, StatementError):
+        return
+    if isinstance(outcome, StatementError) or not isinstance(current, ResultSet):
+        statement.outcome = outcome
+
+
 def _parse_column(th: LexborNode) -> Column:
     name = th.text()
     title = (th.attributes.get("title") or "").strip()
@@ -172,9 +211,10 @@ def parse_sql_page(html: str) -> SqlPage:
     content = _content(tree)
     page = SqlPage()
     current: Statement | None = None
+    last_result: ResultSet | None = None
 
     for node in content.css(_SQL_PAGE_SELECTOR):
-        if _inside_sql_form(node, content):
+        if _inside_sql_form(node, content) or _inside_warnings(node, content):
             continue
         tag = node.tag
         classes = (node.attributes.get("class") or "").split()
@@ -184,6 +224,7 @@ def parse_sql_page(html: str) -> SqlPage:
             code = node.text()
             if node_id.startswith("sql-"):
                 current = Statement(index=int(node_id[4:]), sql=code)
+                last_result = None
                 page.statements.append(current)
             elif _ROLLBACK_MARKER.match(code.strip()):
                 page.adminer_rolled_back = True
@@ -193,30 +234,31 @@ def parse_sql_page(html: str) -> SqlPage:
         if tag == "table":
             if not _is_result_table(node, content):
                 continue
-            _require(current, "a result table").outcome = _parse_table(node)
+            last_result = _parse_table(node)
+            _set_outcome(_require(current, "a result table"), last_result)
             continue
 
         if tag == "div":  # warnings-N
-            _require(current, "warnings").warnings = node.text().strip()
+            _require(current, "warnings").warnings = _warnings_text(node)
             continue
 
         text = _text_with_breaks(node).strip()
 
         if "sql-footer" in classes:
-            statement = _require(current, "a result footer")
+            _require(current, "a result footer")
             match = _FOOTER_ROWS.match(text)
-            if isinstance(statement.outcome, ResultSet) and match:
-                statement.outcome.total_rows = _number(match.group(2))
+            if last_result is not None and match:
+                last_result.total_rows = _number(match.group(2))
             continue
 
         if "message" in classes:
             statement = _require(current, "a message")
             if text.startswith(_NO_ROWS):
-                statement.outcome = Empty()
+                _set_outcome(statement, Empty())
                 continue
             affected = _AFFECTED.match(text)
             if affected:
-                statement.outcome = Affected(affected_rows=_number(affected.group(1)))
+                _set_outcome(statement, Affected(affected_rows=_number(affected.group(1))))
                 continue
             raise ProtocolError(
                 f"Unknown message for statement {statement.index}: {_excerpt(text)}"
@@ -227,7 +269,7 @@ def parse_sql_page(html: str) -> SqlPage:
                 continue  # summary "Error in query: <links>" after several statements
             if current is None:
                 raise ProtocolError(f"Error outside of a statement: {_excerpt(text)}")
-            current.outcome = StatementError(message=_ERROR_PREFIX.sub("", text))
+            _set_outcome(current, StatementError(message=_ERROR_PREFIX.sub("", text)))
             continue
 
     for statement in page.statements:
