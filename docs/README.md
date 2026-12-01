@@ -56,9 +56,16 @@ Rules:
 | [0012](adr/0012-report-adminer-rollback.md) | Detect and report the automatic Adminer rollback | Accepted |
 | [0013](adr/0013-atomic-execute.md) | Opt-in `atomic` parameter for `execute` | Accepted |
 | [0014](adr/0014-dry-run-execute.md) | Opt-in `dry_run` parameter for `execute` | Accepted |
+| [0015](adr/0015-one-server-dialect-runtime-flavor.md) | One dialect for MySQL and MariaDB, flavor detected at runtime | Accepted |
+| [0016](adr/0016-mysql-non-transactional-tables.md) | `atomic` and `dry_run` with non-transactional MySQL tables | Accepted |
+| [0017](adr/0017-infer-silent-adminer-rollback.md) | Infer Adminer's final rollback for drivers without a marker | Accepted |
+| [0018](adr/0018-metadata-for-drivers-without-schemas.md) | Metadata output for drivers without schemas | Accepted |
+| [0019](adr/0019-adminer-release-canary.md) | Version-independent tests and a weekly canary against the newest Adminer | Accepted |
 
 ## RFC overview
 
 | RFC | Title | Status |
 |---|---|---|
 | [0001](rfc/0001-transactions-within-one-request.md) | Transactions within one request (ADR-0012 to ADR-0014) | Implemented |
+| [0002](rfc/0002-mysql-mariadb-dialect.md) | MySQL and MariaDB dialect (ADR-0015 to ADR-0018) | Accepted |
+| [0003](rfc/0003-multi-backend-tests-and-adminer-canary.md) | Integration tests across drivers and an Adminer release canary (ADR-0019) | Accepted |
